@@ -430,8 +430,8 @@ export default function AdminMessagesPage() {
 
       {/* Compose Dialog */}
       <Dialog open={composeOpen} onOpenChange={setComposeOpen}>
-        <DialogContent className="sm:max-w-[650px]">
-          <DialogHeader>
+        <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden sm:max-w-[650px]">
+          <DialogHeader className="shrink-0 pr-6">
             <DialogTitle className="flex items-center gap-2">
               <Send className="w-5 h-5" />
               Compose Message
@@ -441,7 +441,7 @@ export default function AdminMessagesPage() {
             </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-4">
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain pr-2">
             {/* Recipients */}
             <div className="space-y-2">
               <div className="flex items-center justify-between">
@@ -550,7 +550,7 @@ export default function AdminMessagesPage() {
             </div>
           </div>
 
-          <DialogFooter className="mt-2">
+          <DialogFooter className="mt-2 shrink-0">
             <Button variant="outline" onClick={() => setComposeOpen(false)}>
               Cancel
             </Button>

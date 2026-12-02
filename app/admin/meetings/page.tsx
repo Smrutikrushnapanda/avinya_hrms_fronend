@@ -578,15 +578,15 @@ export default function MeetingManagementPage() {
           }
         }}
       >
-        <DialogContent className="sm:max-w-[500px]">
-          <DialogHeader>
+        <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden sm:max-w-[650px]">
+          <DialogHeader className="shrink-0 pr-6">
             <DialogTitle>Schedule Meeting</DialogTitle>
             <DialogDescription>
               Create a meeting and select participants to notify.
             </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-4">
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain pr-2">
             <div className="space-y-2">
               <Label>Meeting Title *</Label>
               <Input
@@ -690,7 +690,7 @@ export default function MeetingManagementPage() {
             </div>
           </div>
 
-          <DialogFooter className="gap-2">
+          <DialogFooter className="shrink-0 gap-2">
             <Button
               variant="outline"
               onClick={() => setCreateDialogOpen(false)}

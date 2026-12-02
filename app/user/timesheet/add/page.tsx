@@ -223,7 +223,7 @@ function AddTimesheetForm() {
             <Clock className="h-6 w-6 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
             <div>
               <h3 className="font-bold text-base flex items-center gap-2">
-                ⏰ Timesheet deadline is today
+                Timesheet deadline is today
               </h3>
               <p className="text-sm text-amber-800 dark:text-amber-300 mt-0.5">
                 Please complete and save your timesheet before Saturday ends ({week.timezone}).

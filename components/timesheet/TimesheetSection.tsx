@@ -607,7 +607,7 @@ export default function TimesheetSection({
                 <Clock className="h-6 w-6 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
                 <div>
                   <h3 className="font-bold text-base flex items-center gap-2">
-                    ⏰ Timesheet deadline is today
+                    Timesheet deadline is today
                   </h3>
                   <p className="text-sm text-amber-800 dark:text-amber-300 mt-0.5">
                     Please complete and save your timesheet before Saturday ends ({week.timezone}).
@@ -629,7 +629,7 @@ export default function TimesheetSection({
               <div className="flex items-center gap-2">
                 <Clock className="h-4 w-4 text-blue-600 dark:text-blue-400 shrink-0" />
                 <span>
-                  <strong>⏰ Deadline:</strong> {week.deadlineDateFormatted} before midnight ({week.timezone}). Complete and save your timesheet before Saturday ends.
+                  <strong>Deadline:</strong> {week.deadlineDateFormatted} before midnight ({week.timezone}). Complete and save your timesheet before Saturday ends.
                 </span>
               </div>
               <div className="font-mono text-xs font-semibold text-blue-700 dark:text-blue-300 bg-blue-100 dark:bg-blue-900/50 px-2.5 py-1 rounded border border-blue-200 dark:border-blue-800 self-start sm:self-auto">
