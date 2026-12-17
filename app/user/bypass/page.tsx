@@ -6,7 +6,7 @@ import { ColumnDef, SortingState } from "@tanstack/react-table";
 import Image from "next/image";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Dialog, DialogTrigger, DialogContent } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { SelectTrigger, SelectContent, SelectItem, SelectValue } from "@/components/ui/select";
@@ -14,7 +14,13 @@ import { cn } from "@/lib/utils";
 import api, { getProfile, getAttendanceSettings, logAttendanceBypass } from "@/app/api/api";
 import { usePlanAccess } from "@/components/plan-access-provider";
 import { toast } from "sonner";
-import { AlertTriangle, CheckCircle, Clock } from "lucide-react";
+import { AlertTriangle, CheckCircle, Clock, Fingerprint, Loader2, ShieldCheck } from "lucide-react";
+import {
+  completeMandatoryPasskeySetupAndAuth,
+  recoverAndReRegisterPwaWebAuthn,
+  verifyPwaWebAuthnForAttendance,
+  type PwaBiometricPolicy,
+} from "@/lib/webauthnAttendance";
 
 type FormValues = {
   userId: string;
@@ -52,6 +58,19 @@ export default function EmployeeBypassPage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const [biometricPolicy, setBiometricPolicy] = useState<PwaBiometricPolicy>({
+    enableBiometricVerification: false,
+    requireBiometricOnCheckin: false,
+    requireBiometricOnCheckout: false,
+    allowSelfieFallbackOnBiometricUnavailable: true,
+  });
+  const [showMandatoryPasskeyDialog, setShowMandatoryPasskeyDialog] = useState(false);
+  const [mandatoryPasskeyBusy, setMandatoryPasskeyBusy] = useState(false);
+  const [mandatoryPasskeyError, setMandatoryPasskeyError] = useState<string | null>(null);
+  const [showRecoveryDialog, setShowRecoveryDialog] = useState(false);
+  const [showPasswordResetForm, setShowPasswordResetForm] = useState(false);
+  const [recoveryPassword, setRecoveryPassword] = useState("");
+  const [isRecoveringPasskey, setIsRecoveringPasskey] = useState(false);
 
   useEffect(() => {
     const loadData = async () => {
@@ -60,7 +79,7 @@ export default function EmployeeBypassPage() {
         setProfile(profileRes.data);
         if (profileRes.data) {
           setForm({
-            userId: profileRes.data.userId || "",
+            userId: profileRes.data.userId || profileRes.data.id || "",
             organizationId: profileRes.data.organizationId || "",
             date: new Date(),
             time: "",
@@ -71,6 +90,23 @@ export default function EmployeeBypassPage() {
             photo: null,
             reason: "",
           });
+          if (profileRes.data.organizationId) {
+            try {
+              const sRes = await getAttendanceSettings(profileRes.data.organizationId);
+              const s = sRes.data || {};
+              setBiometricPolicy({
+                enableBiometricVerification: Boolean(s.enableBiometricVerification),
+                requireBiometricOnCheckin: Boolean(s.requireBiometricOnCheckin),
+                requireBiometricOnCheckout: Boolean(s.requireBiometricOnCheckout),
+                allowSelfieFallbackOnBiometricUnavailable:
+                  typeof s.allowSelfieFallbackOnBiometricUnavailable === "boolean"
+                    ? s.allowSelfieFallbackOnBiometricUnavailable
+                    : true,
+              });
+            } catch {
+              // Live policy will also be fetched during submit verification
+            }
+          }
         }
       } catch (err) {
         console.error("Failed to load profile:", err);
@@ -103,8 +139,88 @@ export default function EmployeeBypassPage() {
     setForm((prev) => ({ ...prev, photo: file }));
   };
 
+  const submitBypassPayload = async (verification?: {
+    verificationProofToken?: string;
+    fallbackProofToken?: string;
+    verificationFallbackReason?: string;
+  }) => {
+    if (!form.time) {
+      throw new Error("Please select a time");
+    }
+    if (!form.latitude || !validateCoordinate(form.latitude)) {
+      throw new Error("Please enter a valid latitude (-90 to 90)");
+    }
+    if (!form.longitude || !validateCoordinate(form.longitude)) {
+      throw new Error("Please enter a valid longitude (-180 to 180)");
+    }
+    if (!form.photo) {
+      throw new Error("Please upload a photo");
+    }
+
+    const [hour, minute] = form.time.split(":");
+    const selectedDate = form.date;
+    // Use local time instead of UTC to preserve timezone (IST = UTC+5:30)
+    const punchDateTime = new Date(
+      selectedDate.getFullYear(),
+      selectedDate.getMonth(),
+      selectedDate.getDate(),
+      parseInt(hour, 10),
+      parseInt(minute, 10),
+      0
+    );
+
+    const formData = new FormData();
+    formData.append("organizationId", form.organizationId);
+    formData.append("userId", form.userId);
+    formData.append("type", form.type);
+    formData.append("source", "manual");
+    formData.append("timestamp", punchDateTime.toISOString());
+    formData.append("latitude", form.latitude.toString());
+    formData.append("longitude", form.longitude.toString());
+    formData.append("locationAddress", form.locationAddress);
+    formData.append("photo", form.photo);
+
+    if (form.reason) {
+      formData.append("reason", form.reason);
+    }
+    if (verification?.verificationProofToken) {
+      formData.append("verificationProofToken", verification.verificationProofToken);
+    }
+    if (verification?.fallbackProofToken) {
+      formData.append("fallbackProofToken", verification.fallbackProofToken);
+    }
+    if (verification?.verificationFallbackReason) {
+      formData.append("verificationFallbackReason", verification.verificationFallbackReason);
+    }
+
+    const res: any = await logAttendanceBypass(formData);
+
+    if ("success" === String(res.data.status)) {
+      toast.success("Attendance record submitted successfully!");
+      setSuccess("Attendance record submitted successfully!");
+      setForm((prev) => ({
+        userId: prev.userId,
+        organizationId: prev.organizationId,
+        date: new Date(),
+        time: "",
+        type: "check-in",
+        latitude: 0,
+        longitude: 0,
+        locationAddress: "",
+        photo: null,
+        reason: "",
+      }));
+    } else if (String(res.data.status) === "anomaly") {
+      const reasonsText = res.data?.reasons?.join(", ") || res.reasons?.join(", ") || "Unknown anomaly";
+      throw new Error(`Attendance recorded with anomaly: ${reasonsText}`);
+    } else {
+      throw new Error("Unknown error from backend");
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     setSubmitting(true);
     setError(null);
     setSuccess(null);
@@ -123,63 +239,136 @@ export default function EmployeeBypassPage() {
         throw new Error("Please upload a photo");
       }
 
-      const [hour, minute] = form.time.split(":");
-      const selectedDate = form.date;
-      // Use local time instead of UTC to preserve timezone (IST = UTC+5:30)
-      const punchDateTime = new Date(
-        selectedDate.getFullYear(),
-        selectedDate.getMonth(),
-        selectedDate.getDate(),
-        parseInt(hour, 10),
-        parseInt(minute, 10),
-        0
-      );
+      const verifyResult = await verifyPwaWebAuthnForAttendance({
+        action: form.type,
+        policy: biometricPolicy,
+      });
 
-      const formData = new FormData();
-      // Auto-populate from profile - these are validated server-side
-      formData.append("organizationId", form.organizationId);
-      formData.append("userId", form.userId);
-      formData.append("type", form.type);
-      formData.append("source", "manual");
-      formData.append("timestamp", punchDateTime.toISOString());
-      formData.append("latitude", form.latitude.toString());
-      formData.append("longitude", form.longitude.toString());
-      formData.append("locationAddress", form.locationAddress);
-      formData.append("photo", form.photo);
-
-      if (form.reason) {
-        formData.append("reason", form.reason);
+      if (verifyResult.status === "needs_setup") {
+        setMandatoryPasskeyError(null);
+        setShowMandatoryPasskeyDialog(true);
+        return;
       }
 
-      const res: any = await logAttendanceBypass(formData);
-
-      if ("success" === String(res.data.status)) {
-        setSuccess("Attendance record submitted successfully!");
-        setForm({
-          userId: "",
-          organizationId: "",
-          date: new Date(),
-          time: "",
-          type: "check-in",
-          latitude: 0,
-          longitude: 0,
-          locationAddress: "",
-          photo: null,
-          reason: "",
+      if (verifyResult.status === "verified") {
+        await submitBypassPayload({
+          verificationProofToken: verifyResult.verificationProofToken,
         });
-      } else if (String(res.data.status) === "anomaly") {
-        throw new Error(
-          `Attendance recorded with anomaly: ${res.reasons?.join(", ") || "Unknown anomaly"}`
-        );
-      } else {
-        throw new Error("Unknown error from backend");
+        return;
       }
+
+      if (verifyResult.status === "fallback_selfie") {
+        if (verifyResult.message) {
+          toast.info(verifyResult.message);
+        }
+        await submitBypassPayload({
+          fallbackProofToken: verifyResult.fallbackProofToken,
+          verificationFallbackReason: verifyResult.verificationFallbackReason,
+        });
+        return;
+      }
+
+      if (verifyResult.status === "not_required") {
+        await submitBypassPayload();
+        return;
+      }
+
+      if (verifyResult.canRecoverCredential) {
+        setShowPasswordResetForm(false);
+        setRecoveryPassword("");
+        setShowRecoveryDialog(true);
+      }
+
+      if (verifyResult.status === "cancelled") {
+        const msg = verifyResult.message || "Passkey verification was cancelled.";
+        toast.info(msg);
+        setError(msg);
+        return;
+      }
+
+      throw new Error(verifyResult.message || "Biometric verification failed. Please try again.");
     } catch (err: any) {
       console.error("Bypass submission error:", err);
-      toast.error(err?.message || "Failed to submit attendance record");
-      setError(err?.message || "Failed to submit attendance record");
+      const msg = err?.response?.data?.message || err?.message || "Failed to submit attendance record";
+      toast.error(msg);
+      setError(msg);
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleSetupMandatoryPasskey = async () => {
+    if (mandatoryPasskeyBusy) return;
+    setMandatoryPasskeyBusy(true);
+    setMandatoryPasskeyError(null);
+    try {
+      const result = await completeMandatoryPasskeySetupAndAuth(form.type);
+      if (result.status === "verified") {
+        setShowMandatoryPasskeyDialog(false);
+        setSubmitting(true);
+        try {
+          await submitBypassPayload({
+            verificationProofToken: result.verificationProofToken,
+          });
+        } finally {
+          setSubmitting(false);
+        }
+        return;
+      }
+      if (result.credentialRegisteredNeedsAuth) {
+        setShowMandatoryPasskeyDialog(false);
+        toast.info(
+          result.message || "Passkey registered! Click Submit again to complete verification."
+        );
+        return;
+      }
+      setMandatoryPasskeyError(
+        result.message || "Passkey setup did not complete. Please retry or cancel."
+      );
+    } catch (err: any) {
+      const msg = err?.response?.data?.message || err?.message || "Failed to submit attendance record";
+      toast.error(msg);
+      setError(msg);
+      setShowMandatoryPasskeyDialog(false);
+    } finally {
+      setMandatoryPasskeyBusy(false);
+    }
+  };
+
+  const handleRecoverPasskey = async () => {
+    if (isRecoveringPasskey || !recoveryPassword.trim()) return;
+    setIsRecoveringPasskey(true);
+    try {
+      const result = await recoverAndReRegisterPwaWebAuthn({
+        currentPassword: recoveryPassword,
+        action: form.type,
+      });
+      if (result.status === "verified") {
+        setShowRecoveryDialog(false);
+        setRecoveryPassword("");
+        setShowPasswordResetForm(false);
+        setSubmitting(true);
+        try {
+          await submitBypassPayload({
+            verificationProofToken: result.verificationProofToken,
+          });
+        } finally {
+          setSubmitting(false);
+        }
+        return;
+      }
+      if (result.credentialRegisteredNeedsAuth) {
+        setShowRecoveryDialog(false);
+        setRecoveryPassword("");
+        setShowPasswordResetForm(false);
+        toast.info("New passkey registered! Click Submit again to complete verification.");
+        return;
+      }
+      toast.error(result.message || "Passkey recovery failed. Please try again.");
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || err?.message || "Failed to submit attendance record");
+    } finally {
+      setIsRecoveringPasskey(false);
     }
   };
 
@@ -338,16 +527,185 @@ export default function EmployeeBypassPage() {
                 </div>
               </div>
 
+              {error && (
+                <div className="mt-4 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive flex items-center gap-2">
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                  <span>{error}</span>
+                </div>
+              )}
+
+              {success && (
+                <div className="mt-4 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
+                  <CheckCircle className="h-4 w-4 shrink-0" />
+                  <span>{success}</span>
+                </div>
+              )}
+
               <div className="mt-6 flex gap-3">
                 <Button
                   type="submit"
                   disabled={submitting}
                   className="flex-1"
                 >
-                  {submitting ? "Submitting..." : "Submit Bypass Entry"}
+                  {submitting ? (
+                    <>
+                      <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                      Verifying &amp; Submitting...
+                    </>
+                  ) : (
+                    <>
+                      <Fingerprint className="w-4 h-4 mr-2" />
+                      Verify &amp; Submit Bypass Entry
+                    </>
+                  )}
                 </Button>
               </div>
             </form>
+
+            {/* Mandatory Passkey Setup Dialog */}
+            <Dialog
+              open={showMandatoryPasskeyDialog}
+              onOpenChange={(v) => {
+                if (!v && !mandatoryPasskeyBusy) {
+                  setMandatoryPasskeyError(null);
+                  setShowMandatoryPasskeyDialog(false);
+                  toast.info("Bypass cancelled. Passkey setup is required.");
+                }
+              }}
+            >
+              <DialogContent
+                className="max-w-sm rounded-2xl"
+                onEscapeKeyDown={(e) => {
+                  if (mandatoryPasskeyBusy) e.preventDefault();
+                }}
+                onInteractOutside={(e) => {
+                  if (mandatoryPasskeyBusy) e.preventDefault();
+                }}
+              >
+                <DialogHeader>
+                  <DialogTitle className="flex items-center gap-2 text-base">
+                    <ShieldCheck className="w-5 h-5 text-blue-600" />
+                    Secure Your Attendance
+                  </DialogTitle>
+                </DialogHeader>
+                <p className="text-sm text-muted-foreground leading-relaxed">
+                  Set up your device passkey to securely verify your identity before marking attendance. This is a one-time setup.
+                </p>
+                {mandatoryPasskeyError && (
+                  <div className="rounded-xl border border-rose-200 bg-rose-50 dark:border-rose-900/50 dark:bg-rose-950/30 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
+                    {mandatoryPasskeyError}
+                  </div>
+                )}
+                <div className="flex flex-col gap-2 mt-2">
+                  <Button
+                    type="button"
+                    onClick={() => void handleSetupMandatoryPasskey()}
+                    disabled={mandatoryPasskeyBusy}
+                    className="w-full rounded-xl"
+                  >
+                    {mandatoryPasskeyBusy ? (
+                      <>
+                        <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                        Setting Up Passkey...
+                      </>
+                    ) : mandatoryPasskeyError ? (
+                      "Retry Passkey Setup"
+                    ) : (
+                      "Set Up Passkey"
+                    )}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => {
+                      if (!mandatoryPasskeyBusy) {
+                        setMandatoryPasskeyError(null);
+                        setShowMandatoryPasskeyDialog(false);
+                        toast.info("Bypass cancelled. Passkey setup is required.");
+                      }
+                    }}
+                    disabled={mandatoryPasskeyBusy}
+                    className="w-full rounded-xl"
+                  >
+                    Cancel
+                  </Button>
+                </div>
+              </DialogContent>
+            </Dialog>
+
+            {/* Passkey Retry / Recovery Dialog */}
+            <Dialog
+              open={showRecoveryDialog}
+              onOpenChange={(v) => {
+                setShowRecoveryDialog(v);
+                if (!v) {
+                  setShowPasswordResetForm(false);
+                  setRecoveryPassword("");
+                }
+              }}
+            >
+              <DialogContent className="max-w-sm rounded-2xl">
+                <DialogHeader>
+                  <DialogTitle className="flex items-center gap-2 text-base">
+                    <Fingerprint className="w-5 h-5 text-blue-600" />
+                    Passkey Verification Required
+                  </DialogTitle>
+                </DialogHeader>
+                <p className="text-sm text-muted-foreground leading-relaxed">
+                  {showPasswordResetForm
+                    ? "Confirm your account password to revoke your unavailable passkey and register a new passkey on this device."
+                    : "Device verification did not complete. Retry your registered passkey, or recover access if your passkey is no longer available on this device."}
+                </p>
+                {!showPasswordResetForm ? (
+                  <div className="flex flex-col gap-2 mt-2">
+                    <Button
+                      type="button"
+                      onClick={() => {
+                        setShowRecoveryDialog(false);
+                      }}
+                      className="w-full rounded-xl"
+                    >
+                      Close &amp; Retry Submit
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => setShowPasswordResetForm(true)}
+                      className="w-full rounded-xl"
+                    >
+                      Passkey Unavailable? Recover with Password
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-2 mt-2">
+                    <Input
+                      type="password"
+                      placeholder="Enter your account password"
+                      value={recoveryPassword}
+                      onChange={(e) => setRecoveryPassword(e.target.value)}
+                      disabled={isRecoveringPasskey}
+                    />
+                    <Button
+                      type="button"
+                      onClick={() => void handleRecoverPasskey()}
+                      disabled={isRecoveringPasskey || !recoveryPassword.trim()}
+                      className="w-full rounded-xl"
+                    >
+                      {isRecoveringPasskey ? "Verifying..." : "Verify Password & Re-register"}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => setShowPasswordResetForm(false)}
+                      disabled={isRecoveringPasskey}
+                      className="w-full rounded-xl"
+                    >
+                      Back
+                    </Button>
+                  </div>
+                )}
+              </DialogContent>
+            </Dialog>
           </CardContent>
         </Card>
       </div>

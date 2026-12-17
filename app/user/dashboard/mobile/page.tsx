@@ -500,7 +500,13 @@ const map: Record<string, { status: AttendanceStatus; inTime?: string; outTime?:
           setLocationStatus("available");
           resolve(nextCoords);
         },
-        () => {
+        (err) => {
+          if (err?.code === 1) {
+            setLocationStatus("denied");
+            setNeedLocationPerm(true);
+            resolve(null);
+            return;
+          }
           if (retryCount < 2) {
             setTimeout(() => resolve(requestGeolocation(retryCount + 1)), 2000);
           } else {
@@ -514,6 +520,9 @@ const map: Record<string, { status: AttendanceStatus; inTime?: string; outTime?:
   }, []);
 
   // ── Permissions Checking & Requesting
+  // Only show the "Permissions Needed" banner when the browser reports that
+  // camera or location was explicitly denied. Leave unprompted ("prompt")
+  // states quiet until after biometric/passkey verification opens the selfie flow.
   const checkPermissionsState = useCallback(async () => {
     if (typeof window === "undefined") return;
 
@@ -521,31 +530,27 @@ const map: Record<string, { status: AttendanceStatus; inTime?: string; outTime?:
     if (navigator.permissions && navigator.geolocation) {
       try {
         const geoPerm = await navigator.permissions.query({ name: "geolocation" });
-        setNeedLocationPerm(geoPerm.state !== "granted");
+        setNeedLocationPerm(geoPerm.state === "denied");
         geoPerm.onchange = () => {
-          setNeedLocationPerm(geoPerm.state !== "granted");
+          setNeedLocationPerm(geoPerm.state === "denied");
         };
-      } catch (e) {
-        console.error("Error querying geolocation permission:", e);
-        const cached = readCachedLocation();
-        setNeedLocationPerm(!cached);
+      } catch {
+        setNeedLocationPerm(false);
       }
     } else {
       setNeedLocationPerm(false);
     }
 
-    // Check Camera permission
+    // Check Camera permission (iOS Safari/PWA throws on "camera" query — don't show nag banner)
     if (navigator.permissions && typeof navigator.mediaDevices?.getUserMedia === "function") {
       try {
         const camPerm = await navigator.permissions.query({ name: "camera" as any });
-        setNeedCameraPerm(camPerm.state !== "granted");
+        setNeedCameraPerm(camPerm.state === "denied");
         camPerm.onchange = () => {
-          setNeedCameraPerm(camPerm.state !== "granted");
+          setNeedCameraPerm(camPerm.state === "denied");
         };
-      } catch (e) {
-        console.error("Error querying camera permission:", e);
-        const hasGrantedCam = localStorage.getItem("hrms_camera_granted") === "true";
-        setNeedCameraPerm(!hasGrantedCam);
+      } catch {
+        setNeedCameraPerm(false);
       }
     } else {
       setNeedCameraPerm(false);
@@ -850,10 +855,14 @@ const map: Record<string, { status: AttendanceStatus; inTime?: string; outTime?:
           videoRef.current.play().catch(() => {});
         }
         setCameraStatus("available");
+        setNeedCameraPerm(false);
       })
       .catch((err) => {
         console.error("Camera error:", err);
         setCameraStatus("denied");
+        if (err?.name === "NotAllowedError" || err?.name === "PermissionDeniedError") {
+          setNeedCameraPerm(true);
+        }
         toast.error("Camera access denied. Please allow camera permissions in browser settings.");
       });
     }
@@ -1307,7 +1316,7 @@ const map: Record<string, { status: AttendanceStatus; inTime?: string; outTime?:
               <Button
                 onClick={handlePunchClick}
                 disabled={isPunchDisabled || isPunchVerifying}
-                className="bg-white hover:bg-gray-50 rounded-xl px-5 py-2.5 h-auto font-bold text-xs shadow-sm flex items-center gap-2 transition-transform active:scale-95"
+                className="bg-white bg-none hover:bg-gray-50 rounded-xl px-5 py-2.5 h-auto font-bold text-xs shadow-sm flex items-center gap-2 transition-transform active:scale-95"
                 style={{ color: punchCardTheme.accentColor }}
               >
                 <Fingerprint className="w-4 h-4" />
