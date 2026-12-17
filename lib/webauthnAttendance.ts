@@ -1,0 +1,459 @@
+import {
+  browserSupportsWebAuthn,
+  platformAuthenticatorIsAvailable,
+  startAuthentication,
+  startRegistration,
+  WebAuthnError,
+} from "@simplewebauthn/browser";
+import {
+  authorizeAttendanceFallback,
+  getAttendanceVerificationStatus,
+  getWebAuthnAuthOptions,
+  getWebAuthnRegisterOptions,
+  recoverWebAuthnCredentials,
+  verifyWebAuthnAuth,
+  verifyWebAuthnRegister,
+} from "@/app/api/api";
+
+export interface PwaBiometricPolicy {
+  enableBiometricVerification: boolean;
+  requireBiometricOnCheckin: boolean;
+  requireBiometricOnCheckout: boolean;
+  allowSelfieFallbackOnBiometricUnavailable: boolean;
+}
+
+export interface WebAuthnPunchResult {
+  status:
+    | "not_required"
+    | "needs_setup"
+    | "verified"
+    | "fallback_selfie"
+    | "cancelled"
+    | "failed"
+    | "blocked";
+  verificationProofToken?: string;
+  fallbackProofToken?: string;
+  verificationFallbackReason?: string;
+  canRecoverCredential?: boolean;
+  credentialRegisteredNeedsAuth?: boolean;
+  message?: string;
+}
+
+export function getBrowserDeviceLabel(): string {
+  if (typeof navigator === "undefined") return "Mobile Browser";
+  const ua = navigator.userAgent || "";
+  if (/Android/i.test(ua)) {
+    if (/Chrome/i.test(ua)) return "Chrome on Android";
+    return "Android Browser";
+  }
+  if (/iPhone|iPad|iPod/i.test(ua)) {
+    return /CriOS/i.test(ua) ? "Chrome on iOS" : "Safari on iOS";
+  }
+  return "Web Browser Passkey";
+}
+
+export async function checkWebAuthnCapabilities(): Promise<{
+  secureContext: boolean;
+  supported: boolean;
+  platformAvailable: boolean;
+}> {
+  if (typeof window === "undefined") {
+    return { secureContext: false, supported: false, platformAvailable: false };
+  }
+  const secureContext = Boolean(window.isSecureContext);
+  const supported = secureContext && browserSupportsWebAuthn();
+  let platformAvailable = false;
+  if (supported) {
+    try {
+      platformAvailable = await platformAuthenticatorIsAvailable();
+    } catch {
+      platformAvailable = false;
+    }
+  }
+  return { secureContext, supported, platformAvailable };
+}
+
+export function isWebAuthnRequiredForAction(
+  policy: PwaBiometricPolicy,
+  action: "check-in" | "check-out"
+): boolean {
+  if (!policy.enableBiometricVerification) return false;
+  return action === "check-in"
+    ? policy.requireBiometricOnCheckin
+    : policy.requireBiometricOnCheckout;
+}
+
+function isUserCancelOrNotAllowed(err: unknown): boolean {
+  if (err instanceof WebAuthnError) {
+    return (
+      err.code === "ERROR_CEREMONY_ABORTED" ||
+      err.name === "NotAllowedError" ||
+      err.name === "AbortError"
+    );
+  }
+  const name = (err as { name?: string } | null)?.name;
+  return name === "NotAllowedError" || name === "AbortError";
+}
+
+export async function registerPwaWebAuthnCredential(prefetchedRegistration?: {
+  challengeId: string;
+  options: Parameters<typeof startRegistration>[0]["optionsJSON"];
+}): Promise<{
+  ok: boolean;
+  credential?: {
+    id: string;
+    credentialId: string;
+    deviceLabel: string;
+    createdAt: string;
+  };
+  cancelled?: boolean;
+  message?: string;
+}> {
+  const caps = await checkWebAuthnCapabilities();
+  if (!caps.secureContext) {
+    return {
+      ok: false,
+      message: "Device passkey registration requires a secure HTTPS connection.",
+    };
+  }
+  if (!caps.supported || !caps.platformAvailable) {
+    return {
+      ok: false,
+      message:
+        "This browser or device does not support a built-in platform authenticator.",
+    };
+  }
+
+  try {
+    const deviceLabel = getBrowserDeviceLabel();
+    let challengeId = prefetchedRegistration?.challengeId;
+    let options = prefetchedRegistration?.options;
+
+    if (!challengeId || !options) {
+      const optRes = await getWebAuthnRegisterOptions(deviceLabel);
+      challengeId = optRes.data?.challengeId;
+      options = optRes.data?.options;
+    }
+
+    if (!challengeId || !options) {
+      return {
+        ok: false,
+        message: "Unable to obtain WebAuthn registration challenge from server.",
+      };
+    }
+
+    const registrationResponse = await startRegistration({
+      optionsJSON: options,
+    });
+    const verifyRes = await verifyWebAuthnRegister({
+      challengeId,
+      response: registrationResponse,
+      deviceLabel,
+    });
+
+    return {
+      ok: true,
+      credential: verifyRes.data?.credential,
+    };
+  } catch (err: unknown) {
+    const webAuthnErr = err as {
+      code?: string;
+      name?: string;
+      message?: string;
+      response?: { data?: { message?: string } };
+    };
+    if (isUserCancelOrNotAllowed(err)) {
+      return {
+        ok: false,
+        cancelled: true,
+        message:
+          "Passkey registration was cancelled or timed out. Attendance was not submitted.",
+      };
+    }
+    if (err instanceof WebAuthnError && err.name === "InvalidStateError") {
+      return {
+        ok: false,
+        message: "This device passkey is already registered.",
+      };
+    }
+    return {
+      ok: false,
+      message:
+        webAuthnErr?.response?.data?.message ||
+        webAuthnErr?.message ||
+        "Failed to register device passkey.",
+    };
+  }
+}
+
+async function performWebAuthnAuthentication(
+  action: "check-in" | "check-out",
+  prefetched?: {
+    challengeId: string;
+    options: Parameters<typeof startAuthentication>[0]["optionsJSON"];
+  }
+): Promise<WebAuthnPunchResult> {
+  try {
+    let challengeId = prefetched?.challengeId;
+    let options = prefetched?.options;
+
+    if (!challengeId || !options) {
+      const optRes = await getWebAuthnAuthOptions(action);
+      if (!optRes.data?.hasRegisteredCredential || !optRes.data?.options) {
+        return {
+          status: "failed",
+          message: "No registered WebAuthn credential found on server.",
+        };
+      }
+      challengeId = optRes.data.challengeId;
+      options = optRes.data.options;
+    }
+
+    const assertionResponse = await startAuthentication({
+      optionsJSON: options!,
+    });
+
+    const verifyRes = await verifyWebAuthnAuth({
+      challengeId: challengeId!,
+      response: assertionResponse,
+    });
+
+    return {
+      status: "verified",
+      verificationProofToken: verifyRes.data?.verificationProofToken,
+    };
+  } catch (err: unknown) {
+    const webAuthnErr = err as {
+      name?: string;
+      message?: string;
+      response?: { status?: number; data?: { message?: string } };
+    };
+
+    // Never treat failed or cancelled authentication as an unsupported device.
+    if (isUserCancelOrNotAllowed(err)) {
+      return {
+        status: "cancelled",
+        canRecoverCredential: true,
+        message:
+          "Device verification was cancelled or did not complete. Attendance was not submitted.",
+      };
+    }
+
+    if (err instanceof WebAuthnError && err.name === "SecurityError") {
+      return {
+        status: "blocked",
+        message:
+          "WebAuthn origin/HTTPS validation failed. Please open Avinya HRMS from its secure domain.",
+      };
+    }
+
+    const status = webAuthnErr?.response?.status;
+    if (status === 401 || status === 403 || status === 400) {
+      return {
+        status: "failed",
+        canRecoverCredential: true,
+        message:
+          webAuthnErr?.response?.data?.message ||
+          "Server-side WebAuthn verification failed. Please try again.",
+      };
+    }
+
+    return {
+      status: "failed",
+      canRecoverCredential: true,
+      message:
+        webAuthnErr?.response?.data?.message ||
+        webAuthnErr?.message ||
+        "Device verification failed. Please try again.",
+    };
+  }
+}
+
+export async function verifyPwaWebAuthnForAttendance(params: {
+  action: "check-in" | "check-out";
+  policy: PwaBiometricPolicy;
+}): Promise<WebAuthnPunchResult> {
+  const { action } = params;
+
+  let effectivePolicy: PwaBiometricPolicy = params.policy;
+  let hasActiveCredential: boolean | null = null;
+  let hasActiveException = false;
+
+  try {
+    const statusRes = await getAttendanceVerificationStatus();
+    if (statusRes.data?.policy) {
+      effectivePolicy = statusRes.data.policy as PwaBiometricPolicy;
+    }
+    hasActiveCredential = Boolean(statusRes.data?.webauthn?.hasActiveCredential);
+    hasActiveException = Boolean(statusRes.data?.exception);
+  } catch (err: unknown) {
+    const apiErr = err as { response?: { data?: { message?: string } }; message?: string };
+    return {
+      status: "failed",
+      message:
+        apiErr?.response?.data?.message ||
+        "Unable to verify attendance verification policy. Please try again.",
+    };
+  }
+
+  if (!isWebAuthnRequiredForAction(effectivePolicy, action)) {
+    return { status: "not_required" };
+  }
+
+  if (hasActiveException) {
+    try {
+      const fbRes = await authorizeAttendanceFallback({
+        action,
+        source: "PWA",
+        reason: "HR_AUTHORIZED_EXCEPTION",
+      });
+      return {
+        status: "fallback_selfie",
+        fallbackProofToken: fbRes.data?.fallbackProofToken || undefined,
+        verificationFallbackReason:
+          fbRes.data?.fallbackReason || "HR_AUTHORIZED_EXCEPTION",
+        message:
+          "HR exception authorized. Continuing with selfie verification.",
+      };
+    } catch (err: unknown) {
+      const apiErr = err as { response?: { data?: { message?: string } } };
+      return {
+        status: "blocked",
+        message:
+          apiErr?.response?.data?.message ||
+          "Unable to apply HR exception for attendance.",
+      };
+    }
+  }
+
+  const caps = await checkWebAuthnCapabilities();
+  if (!caps.supported || !caps.platformAvailable) {
+    try {
+      const fbRes = await authorizeAttendanceFallback({
+        action,
+        source: "PWA",
+        reason: !caps.supported
+          ? "WEBAUTHN_UNSUPPORTED"
+          : "BIOMETRIC_HARDWARE_UNAVAILABLE",
+        capabilitySnapshot: {
+          secureContext: caps.secureContext,
+          isWebAuthnSupported: caps.supported,
+          isPlatformAuthenticatorAvailable: caps.platformAvailable,
+        },
+      });
+      return {
+        status: "fallback_selfie",
+        fallbackProofToken: fbRes.data?.fallbackProofToken || undefined,
+        verificationFallbackReason:
+          fbRes.data?.fallbackReason || "WEBAUTHN_UNSUPPORTED",
+        message: !caps.secureContext
+          ? "HTTPS is required for WebAuthn; continuing with selfie verification."
+          : "Built-in passkey support is unavailable on this browser; continuing with selfie verification.",
+      };
+    } catch (err: unknown) {
+      const apiErr = err as { response?: { data?: { message?: string } } };
+      return {
+        status: "blocked",
+        message:
+          apiErr?.response?.data?.message ||
+          (!caps.secureContext
+            ? "WebAuthn requires HTTPS. Please access Avinya HRMS over HTTPS to punch attendance."
+            : "Your organization requires WebAuthn passkey verification, which could not be verified on this browser."),
+      };
+    }
+  }
+
+  if (hasActiveCredential === false) {
+    return { status: "needs_setup" };
+  }
+
+  const optRes = await getWebAuthnAuthOptions(action);
+  const { hasRegisteredCredential, challengeId, options } = optRes.data || {};
+
+  if (!hasRegisteredCredential || !challengeId || !options) {
+    return { status: "needs_setup" };
+  }
+
+  // Subsequent attendance: authenticate directly using the existing credential.
+  return performWebAuthnAuthentication(action, { challengeId, options });
+}
+
+export async function completeMandatoryPasskeySetupAndAuth(
+  action: "check-in" | "check-out"
+): Promise<WebAuthnPunchResult> {
+  const regResult = await registerPwaWebAuthnCredential();
+  if (!regResult.ok) {
+    return {
+      status: regResult.cancelled ? "cancelled" : "failed",
+      canRecoverCredential: false,
+      message:
+        regResult.message ||
+        "Passkey setup did not complete. Attendance cannot continue without setting up your passkey.",
+    };
+  }
+
+  const freshAuthResult = await performWebAuthnAuthentication(action);
+  if (freshAuthResult.status === "verified") {
+    return freshAuthResult;
+  }
+  return {
+    ...freshAuthResult,
+    credentialRegisteredNeedsAuth: true,
+    canRecoverCredential: false,
+    message:
+      "Passkey registered! Tap Punch again to complete device verification and open the camera.",
+  };
+}
+
+export async function recoverAndReRegisterPwaWebAuthn(params: {
+  currentPassword: string;
+  action: "check-in" | "check-out";
+}): Promise<WebAuthnPunchResult> {
+  try {
+    const recoverRes = await recoverWebAuthnCredentials({
+      currentPassword: params.currentPassword,
+      reason: "CREDENTIAL_UNAVAILABLE_ON_DEVICE",
+    });
+    const { challengeId, options } = recoverRes.data || {};
+    if (!challengeId || !options) {
+      return {
+        status: "failed",
+        message: "Unable to initiate passkey re-registration.",
+      };
+    }
+
+    const regResult = await registerPwaWebAuthnCredential({
+      challengeId,
+      options,
+    });
+    if (!regResult.ok) {
+      return {
+        status: regResult.cancelled ? "cancelled" : "failed",
+        message:
+          regResult.message ||
+          "Passkey re-registration was cancelled or failed.",
+      };
+    }
+
+    const freshAuthResult = await performWebAuthnAuthentication(params.action);
+    if (freshAuthResult.status === "verified") {
+      return freshAuthResult;
+    }
+    return {
+      ...freshAuthResult,
+      credentialRegisteredNeedsAuth: true,
+      canRecoverCredential: false,
+      message:
+        "New passkey registered! Tap Punch to complete device verification and open the camera.",
+    };
+  } catch (err: unknown) {
+    const apiErr = err as { response?: { data?: { message?: string } }; message?: string };
+    return {
+      status: "failed",
+      message:
+        apiErr?.response?.data?.message ||
+        apiErr?.message ||
+        "Unable to verify account password for recovery.",
+    };
+  }
+}

@@ -25,9 +25,17 @@ import {
   CalendarDays,
   Bell,
   Download,
+  Loader2,
+  ShieldCheck,
 } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import {
+  completeMandatoryPasskeySetupAndAuth,
+  recoverAndReRegisterPwaWebAuthn,
+  verifyPwaWebAuthnForAttendance,
+} from "@/lib/webauthnAttendance";
 import {
   getProfile,
   getHolidays,
@@ -59,6 +67,10 @@ interface OrgSettings {
   enableWifiValidation: boolean;
   enableGpsValidation: boolean;
   enableFaceValidation: boolean;
+  enableBiometricVerification?: boolean;
+  requireBiometricOnCheckin?: boolean;
+  requireBiometricOnCheckout?: boolean;
+  allowSelfieFallbackOnBiometricUnavailable?: boolean;
   workingDays?: number[];
   weekdayOffRules?: Record<string, number[]>;
 }
@@ -266,7 +278,27 @@ export default function MobileDashboardPage() {
     enableWifiValidation: false,
     enableGpsValidation: true,
     enableFaceValidation: true,
+    enableBiometricVerification: false,
+    requireBiometricOnCheckin: false,
+    requireBiometricOnCheckout: false,
+    allowSelfieFallbackOnBiometricUnavailable: true,
   });
+  const [isPunchVerifying, setIsPunchVerifying] = useState(false);
+  const isPunchVerifyingRef = useRef(false);
+  const [showMandatoryPasskeyDialog, setShowMandatoryPasskeyDialog] = useState(false);
+  const [mandatoryPasskeyAction, setMandatoryPasskeyAction] = useState<"check-in" | "check-out">("check-in");
+  const [mandatoryPasskeyBusy, setMandatoryPasskeyBusy] = useState(false);
+  const mandatoryPasskeyBusyRef = useRef(false);
+  const [mandatoryPasskeyError, setMandatoryPasskeyError] = useState<string | null>(null);
+  const [showRecoveryDialog, setShowRecoveryDialog] = useState(false);
+  const [showPasswordResetForm, setShowPasswordResetForm] = useState(false);
+  const [recoveryPassword, setRecoveryPassword] = useState("");
+  const [isRecoveringPasskey, setIsRecoveringPasskey] = useState(false);
+  const pendingVerificationRef = useRef<{
+    verificationProofToken?: string;
+    fallbackProofToken?: string;
+    verificationFallbackReason?: string;
+  } | null>(null);
 
   // ── Today attendance
   const [isCheckedIn, setIsCheckedIn] = useState(false);
@@ -616,7 +648,15 @@ const map: Record<string, { status: AttendanceStatus; inTime?: string; outTime?:
         });
 
         if (orgId) {
-          let fetchedSettings: OrgSettings = { enableWifiValidation: false, enableGpsValidation: true, enableFaceValidation: true };
+          let fetchedSettings: OrgSettings = {
+            enableWifiValidation: false,
+            enableGpsValidation: true,
+            enableFaceValidation: true,
+            enableBiometricVerification: false,
+            requireBiometricOnCheckin: false,
+            requireBiometricOnCheckout: false,
+            allowSelfieFallbackOnBiometricUnavailable: true,
+          };
           try {
             const sRes = await getAttendanceSettings(orgId);
             const s = sRes.data;
@@ -624,6 +664,13 @@ const map: Record<string, { status: AttendanceStatus; inTime?: string; outTime?:
               enableWifiValidation: s?.enableWifiValidation ?? false,
               enableGpsValidation: s?.enableGpsValidation ?? true,
               enableFaceValidation: s?.enableFaceValidation ?? true,
+              enableBiometricVerification: Boolean(s?.enableBiometricVerification),
+              requireBiometricOnCheckin: Boolean(s?.requireBiometricOnCheckin),
+              requireBiometricOnCheckout: Boolean(s?.requireBiometricOnCheckout),
+              allowSelfieFallbackOnBiometricUnavailable:
+                typeof s?.allowSelfieFallbackOnBiometricUnavailable === "boolean"
+                  ? s.allowSelfieFallbackOnBiometricUnavailable
+                  : true,
               workingDays: s?.workingDays ?? undefined,
               weekdayOffRules: s?.weekdayOffRules ?? undefined,
             };
@@ -884,16 +931,39 @@ const map: Record<string, { status: AttendanceStatus; inTime?: string; outTime?:
       const blobRes = await fetch(capturedImage);
       const blob = await blobRes.blob();
       formData.append("photo", blob, "punch.jpg");
+      if (pendingVerificationRef.current?.verificationProofToken) {
+        formData.append(
+          "verificationProofToken",
+          pendingVerificationRef.current.verificationProofToken
+        );
+      }
+      if (pendingVerificationRef.current?.fallbackProofToken) {
+        formData.append(
+          "fallbackProofToken",
+          pendingVerificationRef.current.fallbackProofToken
+        );
+      }
+      if (pendingVerificationRef.current?.verificationFallbackReason) {
+        formData.append(
+          "verificationFallbackReason",
+          pendingVerificationRef.current.verificationFallbackReason
+        );
+      }
 
       const punchRes = await logAttendance(formData);
-      const actionText = hasPunchedInToday ? "Last punch recorded" : "Punched in";
+      const actionText = isCheckedIn ? "Last punch recorded" : "Punched in";
 
       if (punchRes.data?.status === "anomaly") {
-        toast.warning(`${actionText} with flag: ${punchRes.data?.anomalyReason ?? "Anomaly detected"}`);
+        const anomalyReasonText =
+          (Array.isArray(punchRes.data?.reasons) && punchRes.data.reasons.join(", ")) ||
+          punchRes.data?.data?.anomalyReason ||
+          "Anomaly detected";
+        toast.warning(`${actionText} with flag: ${anomalyReasonText}`);
       } else {
         toast.success(`${actionText} successfully!`);
       }
 
+      pendingVerificationRef.current = null;
       setOpen(false);
       setCapturedImage(null);
       await fetchTodayLogs(user.organizationId, user.userId);
@@ -902,6 +972,174 @@ const map: Record<string, { status: AttendanceStatus; inTime?: string; outTime?:
       toast.error(error?.response?.data?.message ?? "Failed to record attendance. Please try again.");
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const getBiometricPolicy = () => ({
+    enableBiometricVerification: Boolean(settingsRef.current.enableBiometricVerification),
+    requireBiometricOnCheckin: Boolean(settingsRef.current.requireBiometricOnCheckin),
+    requireBiometricOnCheckout: Boolean(settingsRef.current.requireBiometricOnCheckout),
+    allowSelfieFallbackOnBiometricUnavailable:
+      typeof settingsRef.current.allowSelfieFallbackOnBiometricUnavailable === "boolean"
+        ? settingsRef.current.allowSelfieFallbackOnBiometricUnavailable
+        : true,
+  });
+
+  const handlePunchClick = async () => {
+    if (isPunchVerifyingRef.current || isLoading) return;
+    isPunchVerifyingRef.current = true;
+    setIsPunchVerifying(true);
+    try {
+      const action: "check-in" | "check-out" = isCheckedIn ? "check-out" : "check-in";
+      const result = await verifyPwaWebAuthnForAttendance({
+        action,
+        policy: getBiometricPolicy(),
+      });
+
+      if (result.status === "not_required") {
+        pendingVerificationRef.current = null;
+        setOpen(true);
+        return;
+      }
+
+      if (result.status === "verified") {
+        pendingVerificationRef.current = {
+          verificationProofToken: result.verificationProofToken,
+        };
+        setOpen(true);
+        return;
+      }
+
+      if (result.status === "needs_setup") {
+        pendingVerificationRef.current = null;
+        setMandatoryPasskeyAction(action);
+        setMandatoryPasskeyError(null);
+        setShowMandatoryPasskeyDialog(true);
+        return;
+      }
+
+      if (result.status === "fallback_selfie") {
+        pendingVerificationRef.current = {
+          fallbackProofToken: result.fallbackProofToken,
+          verificationFallbackReason: result.verificationFallbackReason,
+        };
+        if (result.message) {
+          toast.info(result.message);
+        }
+        setOpen(true);
+        return;
+      }
+
+      pendingVerificationRef.current = null;
+      if (result.credentialRegisteredNeedsAuth) {
+        toast.info(
+          result.message ||
+            "Passkey registered! Tap Punch again to complete verification."
+        );
+        return;
+      }
+
+      if (result.canRecoverCredential) {
+        setShowPasswordResetForm(false);
+        setRecoveryPassword("");
+        setShowRecoveryDialog(true);
+      }
+
+      if (result.status === "cancelled") {
+        toast.info(result.message || "Verification cancelled.");
+        return;
+      }
+      toast.error(result.message || "Verification failed. Please try again.");
+    } finally {
+      isPunchVerifyingRef.current = false;
+      setIsPunchVerifying(false);
+    }
+  };
+
+  const handleSetupMandatoryPasskey = async () => {
+    if (mandatoryPasskeyBusyRef.current) return;
+    mandatoryPasskeyBusyRef.current = true;
+    setMandatoryPasskeyBusy(true);
+    setMandatoryPasskeyError(null);
+    try {
+      const result = await completeMandatoryPasskeySetupAndAuth(
+        mandatoryPasskeyAction
+      );
+
+      if (result.status === "verified") {
+        pendingVerificationRef.current = {
+          verificationProofToken: result.verificationProofToken,
+        };
+        setShowMandatoryPasskeyDialog(false);
+        setMandatoryPasskeyError(null);
+        setOpen(true);
+        return;
+      }
+
+      if (result.credentialRegisteredNeedsAuth) {
+        setShowMandatoryPasskeyDialog(false);
+        setMandatoryPasskeyError(null);
+        toast.info(
+          result.message ||
+            "Passkey registered! Tap Punch again to complete verification."
+        );
+        return;
+      }
+
+      setMandatoryPasskeyError(
+        result.message ||
+          "Passkey setup did not complete. Please retry or cancel attendance."
+      );
+    } finally {
+      mandatoryPasskeyBusyRef.current = false;
+      setMandatoryPasskeyBusy(false);
+    }
+  };
+
+  const handleCancelMandatoryPasskey = () => {
+    if (mandatoryPasskeyBusyRef.current) return;
+    pendingVerificationRef.current = null;
+    setMandatoryPasskeyError(null);
+    setShowMandatoryPasskeyDialog(false);
+    toast.info("Attendance cancelled. Passkey setup is required to punch.");
+  };
+
+  const handleRecoverPasskey = async () => {
+    if (isRecoveringPasskey || !recoveryPassword.trim()) return;
+    setIsRecoveringPasskey(true);
+    try {
+      const action: "check-in" | "check-out" = isCheckedIn ? "check-out" : "check-in";
+      const result = await recoverAndReRegisterPwaWebAuthn({
+        currentPassword: recoveryPassword,
+        action,
+      });
+
+      if (result.status === "verified") {
+        pendingVerificationRef.current = {
+          verificationProofToken: result.verificationProofToken,
+        };
+        setShowRecoveryDialog(false);
+        setRecoveryPassword("");
+        setShowPasswordResetForm(false);
+        toast.success("Passkey re-registered and verified!");
+        setOpen(true);
+        return;
+      }
+
+      if (result.credentialRegisteredNeedsAuth) {
+        setShowRecoveryDialog(false);
+        setRecoveryPassword("");
+        setShowPasswordResetForm(false);
+        toast.info(
+          result.message ||
+            "New passkey registered! Tap Punch to complete verification."
+        );
+        return;
+      }
+
+      toast.error(result.message || "Passkey recovery failed. Please try again.");
+    } finally {
+      setIsRecoveringPasskey(false);
     }
   };
 
@@ -1067,28 +1305,182 @@ const map: Record<string, { status: AttendanceStatus; inTime?: string; outTime?:
 
             <div className="flex justify-end mt-2">
               <Button
-                onClick={() => setOpen(true)}
-                disabled={isPunchDisabled}
+                onClick={handlePunchClick}
+                disabled={isPunchDisabled || isPunchVerifying}
                 className="bg-white hover:bg-gray-50 rounded-xl px-5 py-2.5 h-auto font-bold text-xs shadow-sm flex items-center gap-2 transition-transform active:scale-95"
                 style={{ color: punchCardTheme.accentColor }}
               >
                 <Fingerprint className="w-4 h-4" />
-                {hasPunchedInToday ? "Punch Out" : "Punch In"}
+                {isPunchVerifying
+                  ? "Verifying..."
+                  : isCheckedIn
+                  ? "Punch Out"
+                  : "Punch In"}
               </Button>
             </div>
           </div>
         </div>
       </div>
 
+      {/* ── Mandatory One-Time Passkey Setup Dialog ── */}
+      <Dialog
+        open={showMandatoryPasskeyDialog}
+        onOpenChange={(v) => {
+          if (!v && !mandatoryPasskeyBusy) {
+            handleCancelMandatoryPasskey();
+          }
+        }}
+      >
+        <DialogContent
+          className="max-w-sm rounded-2xl"
+          onEscapeKeyDown={(e) => {
+            if (mandatoryPasskeyBusy) e.preventDefault();
+          }}
+          onInteractOutside={(e) => {
+            if (mandatoryPasskeyBusy) e.preventDefault();
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <ShieldCheck className="w-5 h-5 text-blue-600" />
+              Secure Your Attendance
+            </DialogTitle>
+          </DialogHeader>
+          <p className="text-sm text-muted-foreground leading-relaxed">
+            Set up your device passkey to securely verify your identity before marking attendance. This is a one-time setup.
+          </p>
+
+          {mandatoryPasskeyError ? (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 dark:border-rose-900/50 dark:bg-rose-950/30 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
+              {mandatoryPasskeyError}
+            </div>
+          ) : null}
+
+          <div className="flex flex-col gap-2 mt-2">
+            <Button
+              onClick={() => void handleSetupMandatoryPasskey()}
+              disabled={mandatoryPasskeyBusy}
+              className="w-full rounded-xl"
+            >
+              {mandatoryPasskeyBusy ? (
+                <>
+                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                  Setting Up Passkey...
+                </>
+              ) : mandatoryPasskeyError ? (
+                "Retry Passkey Setup"
+              ) : (
+                "Set Up Passkey"
+              )}
+            </Button>
+            <Button
+              variant="outline"
+              onClick={handleCancelMandatoryPasskey}
+              disabled={mandatoryPasskeyBusy}
+              className="w-full rounded-xl"
+            >
+              Cancel
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── Controlled Passkey Retry & Recovery Prompt ── */}
+      <Dialog
+        open={showRecoveryDialog}
+        onOpenChange={(v) => {
+          setShowRecoveryDialog(v);
+          if (!v) {
+            setShowPasswordResetForm(false);
+            setRecoveryPassword("");
+          }
+        }}
+      >
+        <DialogContent className="max-w-sm rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <Fingerprint className="w-5 h-5 text-blue-600" />
+              Passkey Verification Required
+            </DialogTitle>
+          </DialogHeader>
+          <p className="text-sm text-muted-foreground leading-relaxed">
+            {showPasswordResetForm
+              ? "Confirm your account password to revoke your unavailable passkey and register a new passkey on this device."
+              : "Device verification did not complete. Retry your registered passkey, or recover access if your passkey is no longer available on this device."}
+          </p>
+
+          {!showPasswordResetForm ? (
+            <div className="flex flex-col gap-2 mt-2">
+              <Button
+                onClick={() => {
+                  setShowRecoveryDialog(false);
+                  void handlePunchClick();
+                }}
+                className="w-full rounded-xl"
+              >
+                Retry Passkey Verification
+              </Button>
+              <Button
+                variant="outline"
+                onClick={() => setShowPasswordResetForm(true)}
+                className="w-full rounded-xl"
+              >
+                Passkey Unavailable? Re-register
+              </Button>
+              <Button
+                variant="ghost"
+                onClick={() => setShowRecoveryDialog(false)}
+                className="w-full rounded-xl"
+              >
+                Cancel
+              </Button>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-3 mt-2">
+              <Input
+                type="password"
+                placeholder="Enter your account password"
+                value={recoveryPassword}
+                onChange={(e) => setRecoveryPassword(e.target.value)}
+                disabled={isRecoveringPasskey}
+                className="rounded-xl"
+              />
+              <div className="flex flex-col gap-2">
+                <Button
+                  onClick={handleRecoverPasskey}
+                  disabled={isRecoveringPasskey || !recoveryPassword.trim()}
+                  className="w-full rounded-xl"
+                >
+                  {isRecoveringPasskey
+                    ? "Recovering..."
+                    : "Verify Password & Re-register Passkey"}
+                </Button>
+                <Button
+                  variant="ghost"
+                  onClick={() => {
+                    setShowPasswordResetForm(false);
+                    setRecoveryPassword("");
+                  }}
+                  disabled={isRecoveringPasskey}
+                  className="w-full rounded-xl"
+                >
+                  Back
+                </Button>
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
       {/* ── Punch Dialog - FIXED FOR CAMERA DISPLAY ── */}
-      <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) { setCapturedImage(null); locationRequestedForDialog.current = false; } }}>
+      <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) { setCapturedImage(null); locationRequestedForDialog.current = false; pendingVerificationRef.current = null; } }}>
         <DialogContent 
           className="max-w-none w-screen h-screen p-0 gap-0 bg-black border-0 rounded-none z-[999]"
           // This prevents pointer-events none on the backdrop effectively
           overlayClassName="bg-black/80 z-[998]"
         >
           <DialogHeader className="sr-only">
-            <DialogTitle>{hasPunchedInToday ? "Punch Out" : "Punch In"}</DialogTitle>
+            <DialogTitle>{isCheckedIn ? "Punch Out" : "Punch In"}</DialogTitle>
           </DialogHeader>
 
           {!capturedImage ? (
@@ -1107,7 +1499,7 @@ const map: Record<string, { status: AttendanceStatus; inTime?: string; outTime?:
               
               <div className="absolute top-8 left-0 right-0 flex justify-between px-6 z-10">
                 <div className="bg-black/40 backdrop-blur-md px-4 py-1.5 rounded-full text-white text-xs font-medium">
-                  {hasPunchedInToday ? "Punch Out" : "Punch In"}
+                  {isCheckedIn ? "Punch Out" : "Punch In"}
                 </div>
                 <button onClick={() => setOpen(false)} className="bg-black/40 backdrop-blur-md p-2 rounded-full text-white hover:bg-black/60 transition">
                   <X className="w-5 h-5" />
@@ -1157,8 +1549,8 @@ const map: Record<string, { status: AttendanceStatus; inTime?: string; outTime?:
                 <Button onClick={() => setCapturedImage(null)} disabled={isSubmitting} variant="outline" className="bg-black/40 border-white/20 text-white hover:bg-black/60 h-12 rounded-xl transition">
                   Retake
                 </Button>
-                <Button onClick={submitPhoto} disabled={isSubmitting} className={`h-12 rounded-xl text-white font-bold shadow-lg transition ${hasPunchedInToday ? "bg-red-500 hover:bg-red-600" : "bg-emerald-500 hover:bg-emerald-600"}`}>
-                  {isSubmitting ? "Processing..." : hasPunchedInToday ? "Confirm Punch Out" : "Confirm Punch In"}
+                <Button onClick={submitPhoto} disabled={isSubmitting} className={`h-12 rounded-xl text-white font-bold shadow-lg transition ${isCheckedIn ? "bg-red-500 hover:bg-red-600" : "bg-emerald-500 hover:bg-emerald-600"}`}>
+                  {isSubmitting ? "Processing..." : isCheckedIn ? "Confirm Punch Out" : "Confirm Punch In"}
                 </Button>
               </div>
             </div>

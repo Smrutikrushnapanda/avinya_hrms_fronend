@@ -15,6 +15,7 @@ import {
   ChevronRight,
   Contact2,
   FileText,
+  Fingerprint,
   IdCard,
   Loader2,
   LogOut,
@@ -24,10 +25,21 @@ import {
   RefreshCw,
   ShieldCheck,
   Sun,
+  Trash2,
   User,
   X,
 } from "lucide-react";
-import { getEmployeeByUserId, getProfile } from "@/app/api/api";
+import {
+  getAttendanceVerificationStatus,
+  getEmployeeByUserId,
+  getProfile,
+  revokeWebAuthnCredential,
+} from "@/app/api/api";
+import {
+  checkWebAuthnCapabilities,
+  registerPwaWebAuthnCredential,
+} from "@/lib/webauthnAttendance";
+import { toast } from "sonner";
 import { resolveAttachmentUrl } from "@/lib/chat-utils";
 import MobileTabHeader from "../components/MobileTabHeader";
 
@@ -63,7 +75,7 @@ interface EmployeeProfile {
   };
 }
 
-type SectionId = "general" | "personal" | "documents" | "policy" | null;
+type SectionId = "general" | "personal" | "documents" | "policy" | "security" | null;
 
 const DEFAULT_PHOTO =
   "https://cdn-icons-png.flaticon.com/512/9187/9187532.png";
@@ -95,6 +107,24 @@ export default function MobileProfilePage() {
   const [openSection, setOpenSection] = useState<SectionId>("general");
   const [lightbox, setLightbox] = useState<string | null>(null);
   const [logoutDialog, setLogoutDialog] = useState(false);
+  const [webAuthnCreds, setWebAuthnCreds] = useState<
+    Array<{
+      id: string;
+      credentialId: string;
+      deviceLabel?: string;
+      deviceType?: string;
+      backedUp?: boolean;
+      isSyncedPasskey?: boolean;
+      rpId?: string | null;
+      isUsableOnCurrentRpId?: boolean;
+      createdAt?: string;
+      lastUsedAt?: string;
+    }>
+  >([]);
+  const [hasUsablePasskey, setHasUsablePasskey] = useState<boolean>(false);
+  const [currentRpId, setCurrentRpId] = useState<string | null>(null);
+  const [webAuthnSupported, setWebAuthnSupported] = useState<boolean>(false);
+  const [passkeyBusy, setPasskeyBusy] = useState<boolean>(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const loadProfile = useCallback(async (isRefresh = false) => {
@@ -126,13 +156,60 @@ export default function MobileProfilePage() {
     }
   }, []);
 
+  const loadSecurityCredentials = useCallback(async () => {
+    try {
+      const [caps, statusRes] = await Promise.all([
+        checkWebAuthnCapabilities(),
+        getAttendanceVerificationStatus(),
+      ]);
+      setWebAuthnSupported(caps.supported && caps.platformAvailable);
+      setWebAuthnCreds(statusRes.data?.webauthn?.credentials || []);
+      setHasUsablePasskey(Boolean(statusRes.data?.webauthn?.hasActiveCredential));
+      setCurrentRpId(statusRes.data?.webauthn?.currentRpId || null);
+    } catch {
+      // Ignore if endpoint not yet populated
+    }
+  }, []);
+
   useEffect(() => {
     void loadProfile();
+    void loadSecurityCredentials();
     try {
       const stored = localStorage.getItem(LOCAL_PHOTO_KEY);
       if (stored) setLocalPhoto(stored);
     } catch { /* ignore */ }
-  }, [loadProfile]);
+  }, [loadProfile, loadSecurityCredentials]);
+
+  const handleRegisterPasskey = async () => {
+    if (passkeyBusy) return;
+    setPasskeyBusy(true);
+    try {
+      const res = await registerPwaWebAuthnCredential();
+      if (res.ok) {
+        toast.success("Device passkey registered!");
+        await loadSecurityCredentials();
+      } else if (!res.cancelled) {
+        toast.error(res.message || "Failed to register passkey.");
+      }
+    } finally {
+      setPasskeyBusy(false);
+    }
+  };
+
+  const handleRevokePasskey = async (id: string) => {
+    if (passkeyBusy) return;
+    setPasskeyBusy(true);
+    try {
+      await revokeWebAuthnCredential(id);
+      toast.success("Device passkey revoked.");
+      await loadSecurityCredentials();
+    } catch (err: unknown) {
+      const apiErr = err as { response?: { data?: { message?: string } } };
+      toast.error(apiErr?.response?.data?.message || "Failed to revoke passkey.");
+    } finally {
+      setPasskeyBusy(false);
+    }
+  };
 
   const handlePickPhoto = () => {
     fileInputRef.current?.click();
@@ -273,6 +350,89 @@ export default function MobileProfilePage() {
             <p className="text-[11px] text-muted-foreground mt-1.5">
               This section can be updated by HR.
             </p>
+          </div>
+        </Accordion>
+
+        <Accordion
+          title="Attendance Device Verification"
+          icon={<Fingerprint className="w-4.5 h-4.5" />}
+          open={openSection === "security"}
+          onToggle={() => setOpenSection(openSection === "security" ? null : "security")}
+        >
+          <div className="space-y-2.5 pt-1 pb-2">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs text-muted-foreground leading-relaxed">
+                Manage WebAuthn passkeys used to verify this device before Punch In and Punch Out.
+              </p>
+              <span
+                className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                  hasUsablePasskey
+                    ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                    : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                }`}
+              >
+                {hasUsablePasskey ? "Registered" : "Setup Required"}
+              </span>
+            </div>
+            {currentRpId ? (
+              <p className="text-[10px] text-muted-foreground">
+                Current domain: <span className="font-mono">{currentRpId}</span>
+              </p>
+            ) : null}
+            {webAuthnCreds.length === 0 ? (
+              <p className="text-xs text-muted-foreground italic py-1">
+                No passkeys registered for this browser yet.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {webAuthnCreds.map((cred) => (
+                  <div
+                    key={cred.id}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-border bg-muted/40 px-3 py-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <p className="text-xs font-semibold text-foreground truncate">
+                          {cred.deviceLabel || "Mobile Browser Passkey"}
+                        </p>
+                        <span className="rounded bg-primary/10 text-primary px-1.5 py-0.5 text-[9px] font-medium">
+                          {cred.isSyncedPasskey || cred.backedUp ? "Synced Passkey" : "Device-Bound"}
+                        </span>
+                        {cred.isUsableOnCurrentRpId === false ? (
+                          <span className="rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 px-1.5 py-0.5 text-[9px] font-medium">
+                            Other Domain ({cred.rpId || "unknown"})
+                          </span>
+                        ) : null}
+                      </div>
+                      <p className="text-[10px] text-muted-foreground mt-0.5">
+                        Added {formatDate(cred.createdAt)}
+                        {cred.lastUsedAt ? ` • Last used ${formatDate(cred.lastUsedAt)}` : ""}
+                        {cred.rpId ? ` • ${cred.rpId}` : ""}
+                      </p>
+                    </div>
+                    <button
+                      onClick={() => void handleRevokePasskey(cred.id)}
+                      disabled={passkeyBusy}
+                      className="text-xs text-rose-600 hover:text-rose-700 font-semibold flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/30 disabled:opacity-50"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Revoke
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            <button
+              onClick={() => void handleRegisterPasskey()}
+              disabled={!webAuthnSupported || passkeyBusy}
+              className="w-full rounded-xl bg-primary text-primary-foreground font-semibold text-xs py-2.5 hover:opacity-90 transition disabled:opacity-50"
+            >
+              {passkeyBusy
+                ? "Please wait..."
+                : webAuthnSupported
+                ? "Register This Device Passkey"
+                : "WebAuthn Not Supported on This Browser"}
+            </button>
           </div>
         </Accordion>
 

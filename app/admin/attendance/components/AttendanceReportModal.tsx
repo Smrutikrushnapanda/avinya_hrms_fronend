@@ -36,6 +36,12 @@ interface ReportData {
       inTime: string | null;
       outTime: string | null;
       workingHours: number;
+      inVerificationMethod?: string | null;
+      inVerificationStatus?: string | null;
+      inFallbackReason?: string | null;
+      outVerificationMethod?: string | null;
+      outVerificationStatus?: string | null;
+      outFallbackReason?: string | null;
       isHoliday: boolean;
       isSunday: boolean;
     }>;
@@ -182,6 +188,12 @@ const formatDataForExport = (data: ReportData) => {
     row['Total Working Days'] = user.presentDays + user.halfDays; // Half day counts as working
     row['Total LOP'] = user.absentDays || 0; // Loss of Pay days
     row['Attendance %'] = user.attendancePercentage ? `${user.attendancePercentage}%` : '0%';
+    row['Verified Punches (In/Out)'] = user.dailyRecords.filter(
+      (r) => r.inVerificationStatus === 'VERIFIED' || r.outVerificationStatus === 'VERIFIED'
+    ).length;
+    row['Selfie Fallback Punches'] = user.dailyRecords.filter(
+      (r) => r.inVerificationStatus === 'FALLBACK_SELFIE' || r.outVerificationStatus === 'FALLBACK_SELFIE'
+    ).length;
 
     return row;
   });

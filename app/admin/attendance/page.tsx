@@ -15,8 +15,15 @@ import {
   Laptop,
   MapPin,
   Settings,
+  ShieldCheck,
   User,
 } from "lucide-react";
+import {
+  formatFallbackReasonLabel,
+  formatVerificationMethodLabel,
+  formatVerificationStatusLabel,
+  verificationStatusBadgeClass,
+} from "@/lib/attendance-verification-labels";
 import Image from "next/image";
 import Link from "next/link";
 
@@ -57,6 +64,12 @@ type Attendance = {
   outWifiSsid?: string;
   anomalyFlag?: boolean;
   anomalyReason?: string;
+  inVerificationMethod?: string | null;
+  inVerificationStatus?: string | null;
+  inFallbackReason?: string | null;
+  outVerificationMethod?: string | null;
+  outVerificationStatus?: string | null;
+  outFallbackReason?: string | null;
   officeTripId?: string | null;
   tripType?: string | null;
 };
@@ -482,6 +495,70 @@ function buildColumns(
     },
   },
   {
+    id: "verification",
+    header: () => (
+      <div className="flex items-center gap-1">
+        <ShieldCheck className="w-4 h-4" />
+        <span>Verification</span>
+      </div>
+    ),
+    cell: ({ row }) => {
+      const {
+        inVerificationMethod,
+        inVerificationStatus,
+        inFallbackReason,
+        outVerificationMethod,
+        outVerificationStatus,
+        outFallbackReason,
+      } = row.original;
+
+      if (!inVerificationMethod && !outVerificationMethod) {
+        return <span className="text-xs text-muted-foreground">-</span>;
+      }
+
+      return (
+        <div className="flex flex-col gap-1 text-xs min-w-[155px]">
+          {inVerificationMethod && (
+            <div
+              className="flex items-center gap-1 flex-wrap"
+              title={formatFallbackReasonLabel(inFallbackReason)}
+            >
+              <span className="text-muted-foreground font-medium">In:</span>
+              <span className="font-medium">
+                {formatVerificationMethodLabel(inVerificationMethod)}
+              </span>
+              {inVerificationStatus && (
+                <span
+                  className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold ${verificationStatusBadgeClass(inVerificationStatus)}`}
+                >
+                  {formatVerificationStatusLabel(inVerificationStatus)}
+                </span>
+              )}
+            </div>
+          )}
+          {outVerificationMethod && (
+            <div
+              className="flex items-center gap-1 flex-wrap"
+              title={formatFallbackReasonLabel(outFallbackReason)}
+            >
+              <span className="text-muted-foreground font-medium">Out:</span>
+              <span className="font-medium">
+                {formatVerificationMethodLabel(outVerificationMethod)}
+              </span>
+              {outVerificationStatus && (
+                <span
+                  className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold ${verificationStatusBadgeClass(outVerificationStatus)}`}
+                >
+                  {formatVerificationStatusLabel(outVerificationStatus)}
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+      );
+    },
+  },
+  {
     accessorKey: "status",
     header: () => (
       <div className="flex items-center gap-1">
@@ -890,6 +967,7 @@ export default function AttendancePage() {
                 outPhoto: "Out Photo",
                 location: "Location",
                 inDeviceInfo: "Device",
+                verification: "Verification",
                 status: "Status",
               }}
             />

@@ -329,6 +329,35 @@ export const getAttendanceByDate = (params: any) => api.get("/attendance/by-date
 export const processDailySummary = (params?: any) => api.post("/attendance/process-daily-summary", {}, { params });
 export const getTodayAnomalies = () => api.get("/attendance/anomalies/today");
 
+// 🔐 Attendance Biometric / WebAuthn Verification APIs
+export const getAttendanceVerificationStatus = () =>
+  api.get("/attendance/verification/status");
+export const getWebAuthnRegisterOptions = (deviceLabel?: string) =>
+  api.post("/attendance/verification/webauthn/register/options", { deviceLabel });
+export const verifyWebAuthnRegister = (data: {
+  challengeId: string;
+  response: unknown;
+  deviceLabel?: string;
+}) => api.post("/attendance/verification/webauthn/register/verify", data);
+export const getWebAuthnAuthOptions = (action: "check-in" | "check-out") =>
+  api.post("/attendance/verification/webauthn/authentication/options", { action });
+export const verifyWebAuthnAuth = (data: {
+  challengeId: string;
+  response: unknown;
+}) => api.post("/attendance/verification/webauthn/authentication/verify", data);
+export const revokeWebAuthnCredential = (credentialRecordId: string) =>
+  api.post(`/attendance/verification/webauthn/credentials/${credentialRecordId}/revoke`);
+export const recoverWebAuthnCredentials = (data: {
+  currentPassword: string;
+  reason?: string;
+}) => api.post("/attendance/verification/webauthn/recover", data);
+export const authorizeAttendanceFallback = (data: {
+  action: "check-in" | "check-out";
+  source: "PWA" | "ANDROID";
+  reason: string;
+  capabilitySnapshot?: Record<string, any>;
+}) => api.post("/attendance/verification/fallback/authorize", data);
+
 // 📝 Timesheet APIs
 export const createTimesheet = (data: any) => api.post("/timesheets", data);
 export const createTimesheetBatch = (data: any) => api.post("/timesheets/batch", data);

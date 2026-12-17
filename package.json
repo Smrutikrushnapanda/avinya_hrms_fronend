@@ -34,6 +34,7 @@
     "@reactour/tour": "^3.8.0",
     "@serwist/next": "^9.5.11",
     "@serwist/sw": "^9.5.11",
+    "@simplewebauthn/browser": "^14.2.0",
     "@tanstack/react-table": "^8.21.3",
     "@tiptap/extension-list": "^3.32.0",
     "@tiptap/pm": "^3.32.0",

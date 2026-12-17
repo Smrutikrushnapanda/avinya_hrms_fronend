@@ -48,6 +48,10 @@ interface AttendanceSettings {
   enableFaceValidation: boolean;
   enableCheckinValidation: boolean;
   enableCheckoutValidation: boolean;
+  enableBiometricVerification: boolean;
+  requireBiometricOnCheckin: boolean;
+  requireBiometricOnCheckout: boolean;
+  allowSelfieFallbackOnBiometricUnavailable: boolean;
   halfDayCutoffTime: string;
   workingDays: number[];
   weekdayOffRules: Record<string, number[]>;
@@ -116,6 +120,10 @@ const defaultSettings: AttendanceSettings = {
   enableFaceValidation: true,
   enableCheckinValidation: true,
   enableCheckoutValidation: true,
+  enableBiometricVerification: false,
+  requireBiometricOnCheckin: false,
+  requireBiometricOnCheckout: false,
+  allowSelfieFallbackOnBiometricUnavailable: true,
   halfDayCutoffTime: "14:00:00",
   workingDays: [1, 2, 3, 4, 5, 6],
   weekdayOffRules: {},
@@ -520,6 +528,10 @@ export default function AttendanceSettingsPage() {
         enableFaceValidation: settings.enableFaceValidation,
         enableCheckinValidation: settings.enableCheckinValidation,
         enableCheckoutValidation: settings.enableCheckoutValidation,
+        enableBiometricVerification: settings.enableBiometricVerification,
+        requireBiometricOnCheckin: settings.requireBiometricOnCheckin,
+        requireBiometricOnCheckout: settings.requireBiometricOnCheckout,
+        allowSelfieFallbackOnBiometricUnavailable: settings.allowSelfieFallbackOnBiometricUnavailable,
         halfDayCutoffTime: settings.halfDayCutoffTime,
         workingDays: settings.workingDays,
         weekdayOffRules: settings.weekdayOffRules,
@@ -1419,6 +1431,90 @@ export default function AttendanceSettingsPage() {
                     checked={settings.enableCheckoutValidation ?? true}
                     onCheckedChange={(checked) => handleInputChange("enableCheckoutValidation", checked)}
                   />
+                </div>
+
+                <div className="pt-2 border-t space-y-4">
+                  <div>
+                    <h4 className="text-sm font-semibold">Biometric &amp; Passkey Verification</h4>
+                    <p className="text-xs text-muted-foreground">
+                      Verify employees using native Android biometrics or WebAuthn passkeys before selfie capture.
+                    </p>
+                  </div>
+                  <div className="flex items-center justify-between p-4 border rounded-lg">
+                    <div className="space-y-1">
+                      <Label htmlFor="enableBiometricVerification" className="text-base">
+                        Enable Biometric Attendance Verification
+                      </Label>
+                      <p className="text-sm text-muted-foreground">
+                        Require device biometric (Android) or WebAuthn user verification (mobile PWA) before camera capture
+                      </p>
+                    </div>
+                    <Switch
+                      id="enableBiometricVerification"
+                      checked={settings.enableBiometricVerification ?? false}
+                      onCheckedChange={(checked) =>
+                        handleInputChange("enableBiometricVerification", checked)
+                      }
+                    />
+                  </div>
+
+                  {settings.enableBiometricVerification && (
+                    <>
+                      <div className="flex items-center justify-between p-4 border rounded-lg">
+                        <div className="space-y-1">
+                          <Label htmlFor="requireBiometricOnCheckin" className="text-base">
+                            Require Verification During Punch In
+                          </Label>
+                          <p className="text-sm text-muted-foreground">
+                            Enforce biometric or WebAuthn verification when employees punch in
+                          </p>
+                        </div>
+                        <Switch
+                          id="requireBiometricOnCheckin"
+                          checked={settings.requireBiometricOnCheckin ?? false}
+                          onCheckedChange={(checked) =>
+                            handleInputChange("requireBiometricOnCheckin", checked)
+                          }
+                        />
+                      </div>
+
+                      <div className="flex items-center justify-between p-4 border rounded-lg">
+                        <div className="space-y-1">
+                          <Label htmlFor="requireBiometricOnCheckout" className="text-base">
+                            Require Verification During Punch Out
+                          </Label>
+                          <p className="text-sm text-muted-foreground">
+                            Enforce biometric or WebAuthn verification when employees punch out
+                          </p>
+                        </div>
+                        <Switch
+                          id="requireBiometricOnCheckout"
+                          checked={settings.requireBiometricOnCheckout ?? false}
+                          onCheckedChange={(checked) =>
+                            handleInputChange("requireBiometricOnCheckout", checked)
+                          }
+                        />
+                      </div>
+
+                      <div className="flex items-center justify-between p-4 border rounded-lg">
+                        <div className="space-y-1">
+                          <Label htmlFor="allowSelfieFallbackOnBiometricUnavailable" className="text-base">
+                            Allow Selfie-Only Fallback When Unavailable
+                          </Label>
+                          <p className="text-sm text-muted-foreground">
+                            Allow selfie-only attendance if device biometric hardware, enrollment, or WebAuthn is unavailable (failed or cancelled prompts are never bypassed)
+                          </p>
+                        </div>
+                        <Switch
+                          id="allowSelfieFallbackOnBiometricUnavailable"
+                          checked={settings.allowSelfieFallbackOnBiometricUnavailable ?? true}
+                          onCheckedChange={(checked) =>
+                            handleInputChange("allowSelfieFallbackOnBiometricUnavailable", checked)
+                          }
+                        />
+                      </div>
+                    </>
+                  )}
                 </div>
               </div>
             </CardContent>

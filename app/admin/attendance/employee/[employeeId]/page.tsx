@@ -29,6 +29,12 @@ import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogTrigger } from "@/components/ui/dialog";
 import { getMonthlyAttendance, getEmployee, getEmployeeByUserId } from "@/app/api/api";
 import { getFullName } from "@/lib/utils";
+import {
+  formatFallbackReasonLabel,
+  formatVerificationMethodLabel,
+  formatVerificationStatusLabel,
+  verificationStatusBadgeClass,
+} from "@/lib/attendance-verification-labels";
 
 type MonthlyRecord = {
   date: string;
@@ -47,6 +53,12 @@ type MonthlyRecord = {
   anomalyReason?: string;
   inLocationAddress?: string;
   outLocationAddress?: string;
+  inVerificationMethod?: string | null;
+  inVerificationStatus?: string | null;
+  inFallbackReason?: string | null;
+  outVerificationMethod?: string | null;
+  outVerificationStatus?: string | null;
+  outFallbackReason?: string | null;
 };
 
 const statusColors: Record<string, string> = {
@@ -348,6 +360,12 @@ export default function EmployeeAttendanceDetailPage() {
       "Working Hours": rec.workingMinutes ? formatWorkingTime(rec.workingMinutes) : "-",
       "In Location": rec.inLocationAddress || "-",
       "Out Location": rec.outLocationAddress || "-",
+      "In Verification": rec.inVerificationMethod
+        ? `${formatVerificationMethodLabel(rec.inVerificationMethod)} (${formatVerificationStatusLabel(rec.inVerificationStatus)})`
+        : "-",
+      "Out Verification": rec.outVerificationMethod
+        ? `${formatVerificationMethodLabel(rec.outVerificationMethod)} (${formatVerificationStatusLabel(rec.outVerificationStatus)})`
+        : "-",
       Anomaly: rec.anomalyFlag ? "Yes" : "No",
       "Anomaly Reason": rec.anomalyReason || "-",
     }));
@@ -656,6 +674,7 @@ export default function EmployeeAttendanceDetailPage() {
                       <th className="text-left py-3 px-2 font-medium">Working Hours</th>
                       <th className="text-left py-3 px-2 font-medium">In Photo</th>
                       <th className="text-left py-3 px-2 font-medium">Out Photo</th>
+                      <th className="text-left py-3 px-2 font-medium">Verification</th>
                       <th className="text-left py-3 px-2 font-medium">Location</th>
                     </tr>
                   </thead>
@@ -731,6 +750,48 @@ export default function EmployeeAttendanceDetailPage() {
                             </Dialog>
                           ) : (
                             "-"
+                          )}
+                        </td>
+                        <td className="py-3 px-2">
+                          {rec.inVerificationMethod || rec.outVerificationMethod ? (
+                            <div className="flex flex-col gap-1 text-xs min-w-[140px]">
+                              {rec.inVerificationMethod && (
+                                <div
+                                  className="flex items-center gap-1 flex-wrap"
+                                  title={formatFallbackReasonLabel(rec.inFallbackReason)}
+                                >
+                                  <span className="text-muted-foreground">In:</span>
+                                  <span>{formatVerificationMethodLabel(rec.inVerificationMethod)}</span>
+                                  {rec.inVerificationStatus && (
+                                    <Badge
+                                      variant="outline"
+                                      className={`text-[10px] px-1.5 py-0 ${verificationStatusBadgeClass(rec.inVerificationStatus)}`}
+                                    >
+                                      {formatVerificationStatusLabel(rec.inVerificationStatus)}
+                                    </Badge>
+                                  )}
+                                </div>
+                              )}
+                              {rec.outVerificationMethod && (
+                                <div
+                                  className="flex items-center gap-1 flex-wrap"
+                                  title={formatFallbackReasonLabel(rec.outFallbackReason)}
+                                >
+                                  <span className="text-muted-foreground">Out:</span>
+                                  <span>{formatVerificationMethodLabel(rec.outVerificationMethod)}</span>
+                                  {rec.outVerificationStatus && (
+                                    <Badge
+                                      variant="outline"
+                                      className={`text-[10px] px-1.5 py-0 ${verificationStatusBadgeClass(rec.outVerificationStatus)}`}
+                                    >
+                                      {formatVerificationStatusLabel(rec.outVerificationStatus)}
+                                    </Badge>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-xs text-muted-foreground">-</span>
                           )}
                         </td>
                         <td className="py-3 px-2 text-xs max-w-[200px] truncate">
