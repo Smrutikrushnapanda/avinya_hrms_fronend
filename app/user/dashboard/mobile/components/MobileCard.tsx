@@ -19,9 +19,9 @@ export function MobileCard({
   return (
     <motion.div
       className={cn(
-        "rounded-[1.25rem] border border-slate-200/50 bg-card shadow-[0_20px_40px_-15px_rgba(0,0,0,0.05)]",
+        "rounded-2xl border border-primary/15 bg-card shadow-[0_4px_16px_-8px_rgba(29,78,216,0.2)] dark:border-blue-400/20",
         glass &&
-          "bg-white/70 backdrop-blur-xl border-white/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.3)]",
+          "bg-white/80 backdrop-blur-xl border-blue-200/60 dark:bg-card/80 dark:border-blue-400/20",
         padded && "p-5",
         className,
       )}
@@ -43,7 +43,7 @@ export function MobileStatCard({ label, value, icon, accent }: MobileStatCardPro
   return (
     <MobileCard className="flex flex-col items-center gap-1.5 text-center">
       <div
-        className="w-10 h-10 rounded-full flex items-center justify-center"
+        className="w-10 h-10 rounded-xl flex items-center justify-center"
         style={{ backgroundColor: accent ? `${accent}15` : "var(--primary-15, rgba(29,78,211,0.08))" }}
       >
         <div className="text-[var(--primary)]">{icon}</div>

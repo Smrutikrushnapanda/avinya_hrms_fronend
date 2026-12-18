@@ -85,7 +85,7 @@ const getPriorityColor = (priority: NotificationItem["priority"]) => {
     case "low":
       return "#4CAF50";
     default:
-      return "#0077B6";
+      return "#1D4ED8";
   }
 };
 

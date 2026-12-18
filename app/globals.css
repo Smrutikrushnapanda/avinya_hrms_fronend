@@ -147,6 +147,28 @@
   --primary-foreground: #ffffff;
 }
 
+/* Shared blue palette for employee mobile subpages; leave Home unchanged. */
+.employee-mobile-subpage {
+  --background: #F4F8FD;
+  --muted: #EFF4FC;
+  --accent: #E8F0FF;
+  --accent-foreground: #1E40AF;
+  --border: #DCE6F4;
+  --ring: #2563EB;
+  --accent-brand-from: #1D4ED8;
+  --accent-brand-to: #2563EB;
+  --messages-primary: #2563EB;
+  --messages-primary-dark: #1D4ED8;
+}
+.dark .employee-mobile-subpage {
+  --background: #0B1220;
+  --muted: #152238;
+  --accent: #182D51;
+  --accent-foreground: #DBEAFE;
+  --border: #25364F;
+  --ring: #60A5FA;
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;

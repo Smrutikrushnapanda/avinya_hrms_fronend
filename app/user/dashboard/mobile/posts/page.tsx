@@ -26,6 +26,7 @@ import { toast } from "sonner";
 import { useRouter } from "next/navigation";
 import { StaggerReveal, StaggerItem } from "../components/animation-wrappers";
 import { MobileEmptyState } from "../components/MobileEmptyState";
+import { AnimatedHeaderBg } from "../components/MobileTabHeader";
 
 const POST_TYPES = [
   { value: "all", label: "All Posts" },
@@ -162,30 +163,25 @@ export default function MobilePostsPage() {
 
   return (
     <div className="min-h-screen bg-background pb-20">
-      <div className="bg-card border-b border-border px-4 py-3 flex items-center justify-between sticky top-0 z-30 backdrop-blur-md relative overflow-hidden">
-        <div className="absolute inset-0 pointer-events-none overflow-hidden">
-          <div className="absolute w-[200px] h-[200px] rounded-full bg-blue-400/15 dark:bg-blue-500/20 -top-[90px] -right-[30px]" />
-          <div className="absolute w-[140px] h-[140px] rounded-full bg-blue-500/15 dark:bg-blue-400/20 -bottom-[50px] -left-[10px]" />
-          {[{s:8,l:"10%",t:10,k:"particle-1",d:"5.2s"},{s:12,l:"28%",t:42,k:"particle-2",d:"6.4s"},{s:6,l:"46%",t:14,k:"particle-3",d:"5.6s"},{s:10,l:"64%",t:28,k:"particle-4",d:"7.0s"},{s:14,l:"82%",t:8,k:"particle-5",d:"7.6s"},{s:7,l:"20%",t:72,k:"particle-6",d:"6.2s"}].map((p,i)=>(
-            <div key={i} className="absolute rounded-full bg-blue-400/50 dark:bg-white/35" style={{width:p.s,height:p.s,left:p.l,top:p.t,animation:`${p.k} ${p.d} ease-in-out infinite`,animationDelay:["0s","0.6s","1.2s","0.3s","0.9s","1.5s"][i]}} />
-          ))}
-        </div>
+      <div className="sticky top-0 z-30 flex items-center justify-between gap-2 overflow-hidden bg-[#1D4ED8] px-4 py-3 text-white shadow-sm dark:bg-[#1E40AF]">
+        <AnimatedHeaderBg />
         <div className="flex items-center gap-3 relative z-10">
           <motion.button
             whileTap={{ scale: 0.9 }}
             onClick={() => router.push("/user/dashboard/mobile")}
-            className="p-1.5 -ml-1.5 rounded-full hover:bg-muted text-foreground"
+            className="flex size-9 shrink-0 items-center justify-center rounded-full bg-white/95 text-[#1D4ED8] hover:bg-blue-50"
+            aria-label="Back"
           >
             <ArrowLeft className="w-5 h-5" />
           </motion.button>
-          <h1 className="text-lg font-bold text-foreground">Posts</h1>
+          <h1 className="rounded-[14px] border border-white/25 bg-black/15 px-3 py-1.5 text-base font-bold text-white">Posts</h1>
         </div>
-        <div className="flex items-center gap-2">
-          <Filter className="w-4 h-4 text-muted-foreground" />
+        <div className="relative z-10 flex items-center gap-2">
+          <Filter className="size-4 text-white/85" />
           <select
             value={selectedType}
             onChange={(e) => setSelectedType(e.target.value)}
-            className="h-8 px-2 rounded-lg border border-border bg-muted text-foreground text-sm appearance-none pr-6"
+            className="h-9 min-w-0 max-w-[42vw] rounded-xl border border-white/30 bg-white/95 px-2 pr-6 text-sm font-medium text-[#1D4ED8] appearance-none"
             style={{
               backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")`,
               backgroundRepeat: "no-repeat",
@@ -193,7 +189,7 @@ export default function MobilePostsPage() {
             }}
           >
             {POST_TYPES.map((type) => (
-              <option key={type.value} value={type.value} className="text-foreground">
+              <option key={type.value} value={type.value} className="bg-card text-foreground">
                 {type.label}
               </option>
             ))}
@@ -218,7 +214,7 @@ export default function MobilePostsPage() {
               <StaggerItem key={post.id}>
                 <motion.div
                   layout
-                  className={`rounded-[1.25rem] border ${post.isPinned ? "border-amber-400/60" : "border-slate-200/50"} bg-card shadow-[0_20px_40px_-15px_rgba(0,0,0,0.05)] p-4 space-y-3`}
+                  className={`rounded-[1.25rem] border ${post.isPinned ? "border-amber-400/60" : "border-primary/15"} bg-card shadow-[0_20px_40px_-15px_rgba(0,0,0,0.05)] p-4 space-y-3`}
                 >
                   <div className="flex items-start justify-between">
                     <div className="flex items-center gap-3">

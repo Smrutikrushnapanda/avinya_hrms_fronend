@@ -83,7 +83,7 @@ export default function MobileNotificationDetailPage() {
             <div className="pt-2">
               {/* Header Row: Avatar, Title/Subtitle, Time */}
               <div className="flex items-center gap-3 mb-4">
-                <div className="w-12 h-12 rounded-full bg-[#0077B6] text-white flex items-center justify-center text-sm font-bold flex-shrink-0">
+                <div className="w-12 h-12 rounded-full bg-[#1D4ED8] text-white flex items-center justify-center text-sm font-bold flex-shrink-0">
                   {initials}
                 </div>
                 <div className="flex-1 min-w-0">

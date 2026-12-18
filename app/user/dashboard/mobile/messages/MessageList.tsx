@@ -248,7 +248,7 @@ export default function MessageList() {
           rightSlot={
             <button
               onClick={() => router.push("/user/dashboard/mobile/messages/new")}
-              className="flex h-10 w-10 items-center justify-center rounded-xl border border-border bg-card text-foreground shadow-sm hover:bg-muted transition-colors"
+              className="flex size-10 items-center justify-center rounded-full bg-white/95 text-[#1D4ED8] shadow-sm transition-colors hover:bg-blue-50"
               aria-label="New chat"
             >
               <Edit2 className="w-5 h-5" />
@@ -286,7 +286,7 @@ export default function MessageList() {
             <MessageCircle className="w-10 h-10 text-muted-foreground/50" />
             <p className="mt-2 text-sm text-muted-foreground">No conversations yet</p>
             <button
-              className="mt-3 h-8 px-4 rounded-2xl bg-[#005F90] text-white text-xs font-bold"
+              className="mt-3 h-8 px-4 rounded-2xl bg-[#1D4ED8] text-white text-xs font-bold"
               onClick={() => router.push("/user/dashboard/mobile/messages/new")}
             >
               Start a chat
@@ -297,7 +297,7 @@ export default function MessageList() {
             {refreshing ? (
               <p className="px-4 pb-2 text-xs text-muted-foreground">Refreshing...</p>
             ) : null}
-            <button onClick={onRefresh} className="px-4 pb-2 text-xs font-semibold text-[#005F90]">
+            <button onClick={onRefresh} className="px-4 pb-2 text-xs font-semibold text-primary">
               Refresh
             </button>
             {filtered.map((item) => {

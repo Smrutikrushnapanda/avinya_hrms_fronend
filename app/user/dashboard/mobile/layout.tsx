@@ -145,7 +145,7 @@ export default function MobileLayout({ children }: { children: ReactNode }) {
   // Chat detail page: render children only, zero chrome from this layout.
   if (isChatDetailPage) {
     return (
-      <div className="employee-mobile-shell h-full flex flex-col bg-background text-foreground overflow-hidden">
+      <div className="employee-mobile-shell employee-mobile-subpage h-full flex flex-col bg-background text-foreground overflow-hidden">
         {children}
         <PwaInstallPrompt />
       </div>
@@ -153,7 +153,7 @@ export default function MobileLayout({ children }: { children: ReactNode }) {
   }
 
   return (
-    <div className="employee-mobile-shell min-h-screen bg-background text-foreground flex flex-col">
+    <div className={`employee-mobile-shell ${pathname === "/user/dashboard/mobile" ? "" : "employee-mobile-subpage"} min-h-screen bg-background text-foreground flex flex-col`}>
       {children}
       <PwaInstallPrompt />
 
@@ -216,9 +216,9 @@ export default function MobileLayout({ children }: { children: ReactNode }) {
                   }}
                   whileTap={{ scale: 0.93 }}
                   onClick={() => { setSheetOpen(false); router.push(item.href); }}
-                  className="flex flex-col items-center gap-2 py-4 rounded-2xl bg-muted/70 hover:bg-primary/10 active:bg-primary/15 transition-colors"
+                  className="flex flex-col items-center gap-2 py-4 rounded-2xl border border-primary/15 bg-primary/5 hover:bg-primary/10 active:bg-primary/15 transition-colors"
                 >
-                  <div className="w-12 h-12 rounded-full bg-background shadow-sm flex items-center justify-center border border-border">
+                  <div className="w-12 h-12 rounded-2xl bg-primary/10 flex items-center justify-center border border-primary/15">
                     <Icon className="w-5 h-5 text-primary" />
                   </div>
                   <span className="text-[11px] font-medium text-muted-foreground">{item.name}</span>
@@ -231,10 +231,10 @@ export default function MobileLayout({ children }: { children: ReactNode }) {
 
       {/* Keep the app's tabs separate from the black system gesture inset. */}
       <div
-        className="fixed bottom-0 left-0 w-full bg-card/80 backdrop-blur-md border-t border-border shadow-lg z-50"
+        className="fixed bottom-0 left-0 w-full bg-black border-t border-white/10 shadow-lg z-50"
         style={{ height: "calc(64px + env(safe-area-inset-bottom, 0px))" }}
       >
-        <div className="flex items-end h-16 relative">
+        <div className="flex items-end h-[63px] relative">
           {tabs.map((tab, index) => {
             const isCenter = hasServicesCenter && index === 2;
             const isActive = activeTab === index;
@@ -247,20 +247,20 @@ export default function MobileLayout({ children }: { children: ReactNode }) {
                     whileTap={{ scale: 0.9 }}
                     animate={sheetOpen ? { rotate: 45 } : { rotate: 0 }}
                     onClick={() => setSheetOpen((prev) => !prev)}
-                    className="absolute left-1/2 -translate-x-1/2 w-14 h-14 rounded-full flex items-center justify-center shadow-lg bg-primary"
+                    className="absolute left-1/2 -translate-x-1/2 w-14 h-14 rounded-full flex items-center justify-center shadow-lg bg-[#1D4ED8]"
                     style={{
                       bottom: "22px",
-                      boxShadow: "0 4px 16px color-mix(in srgb, var(--primary) 40%, transparent)",
+                      boxShadow: "0 0 0 4px #000000, 0 4px 16px rgba(37,99,235,0.45)",
                     }}
                   >
                     <motion.div
                       animate={{ rotate: sheetOpen ? 45 : 0 }}
                       transition={{ type: "spring", stiffness: 200, damping: 15 }}
                     >
-                      <LayoutGrid className="w-6 h-6 text-primary-foreground" />
+                      <LayoutGrid className="w-6 h-6 text-white" />
                     </motion.div>
                   </motion.button>
-                  <span className={`text-[10px] ${isActive || sheetOpen ? "text-primary font-semibold" : "text-muted-foreground font-medium"}`}>
+                  <span className={`text-[10px] ${isActive || sheetOpen ? "text-blue-400 font-semibold" : "text-white/75 font-medium"}`}>
                     {tab.name}
                   </span>
                 </div>
@@ -271,12 +271,12 @@ export default function MobileLayout({ children }: { children: ReactNode }) {
               <button
                 key={tab.name}
                 onClick={() => tab.href && router.push(tab.href)}
-                className={`flex-1 flex flex-col items-center pt-1 pb-3 relative ${isActive ? "text-primary" : "text-muted-foreground"}`}
+                className={`flex-1 flex flex-col items-center pt-1 pb-3 relative ${isActive ? "text-blue-400" : "text-white/75"}`}
               >
                 {isActive && (
                   <motion.span
                     layoutId="navActiveIndicator"
-                    className="absolute top-0 left-1/2 -translate-x-1/2 w-8 h-[3px] bg-primary rounded-b-full"
+                    className="absolute top-0 left-1/2 -translate-x-1/2 w-8 h-[3px] bg-blue-400 rounded-b-full"
                     transition={{ type: "spring", stiffness: 300, damping: 30 }}
                   />
                 )}

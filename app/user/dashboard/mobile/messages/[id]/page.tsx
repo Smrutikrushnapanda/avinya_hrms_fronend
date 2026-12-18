@@ -197,7 +197,7 @@ export default function MobileChatPage() {
             href={part}
             target="_blank"
             rel="noreferrer"
-            className={`${isMine ? "text-white" : "text-[#005F90]"} underline break-words`}
+            className={`${isMine ? "text-white" : "text-primary"} underline break-words`}
           >
             {part}
           </a>
@@ -830,7 +830,7 @@ export default function MobileChatPage() {
 
       {/* ── HEADER (never scrolls) ── */}
       <div
-        className="shrink-0 z-20 cursor-pointer bg-card dark:bg-card border-b border-border px-4 pt-3 pb-3 shadow-sm flex items-center gap-2.5 relative overflow-hidden"
+        className="relative z-20 flex shrink-0 cursor-pointer items-center gap-2.5 overflow-hidden bg-[#1D4ED8] px-4 py-3 text-white shadow-sm dark:bg-[#1E40AF]"
         onClick={() => setShowChatDetails(true)}
       >
         <AnimatedHeaderBg />
@@ -840,13 +840,13 @@ export default function MobileChatPage() {
               event.stopPropagation();
               router.push("/user/dashboard/mobile/messages");
             }}
-            className="p-1 rounded-md text-foreground hover:bg-muted hover:text-foreground transition-colors"
+            className="flex size-9 shrink-0 items-center justify-center rounded-full bg-white/95 text-[#1D4ED8] hover:bg-blue-50 transition-colors"
             aria-label="Back"
           >
             <ArrowLeft className="w-5 h-5" />
           </button>
 
-          <div className="w-10 h-10 rounded-full bg-muted border border-border overflow-hidden flex items-center justify-center flex-shrink-0">
+          <div className="size-10 shrink-0 overflow-hidden rounded-full border-2 border-white/50 bg-white/20 flex items-center justify-center">
             {avatar ? (
               <Image
                 src={resolveAttachmentUrl(avatar)}
@@ -857,19 +857,19 @@ export default function MobileChatPage() {
                 unoptimized
               />
             ) : (
-              <span className="font-bold text-foreground text-base">{title.charAt(0).toUpperCase()}</span>
+              <span className="font-bold text-white text-base">{title.charAt(0).toUpperCase()}</span>
             )}
           </div>
 
           <div className="ml-2.5 min-w-0 flex-1">
-            <p className="text-[15px] font-bold text-foreground truncate">{title}</p>
+            <p className="text-[15px] font-bold text-white truncate">{title}</p>
             <div className="flex items-center gap-1.5 mt-0.5">
               {chatType === "GROUP" ? (
-                <p className="text-[11px] text-muted-foreground">Group chat</p>
+                <p className="text-[11px] text-white/80">Group chat</p>
               ) : (
                 <>
-                  <span className={`w-1.5 h-1.5 rounded-full ${isOnline ? "bg-green-500" : "bg-muted-foreground/50"}`} />
-                  <p className="text-[11px] text-muted-foreground">{isOnline ? "Online" : "Offline"}</p>
+                  <span className={`w-1.5 h-1.5 rounded-full ${isOnline ? "bg-green-400" : "bg-white/45"}`} />
+                  <p className="text-[11px] text-white/80">{isOnline ? "Online" : "Offline"}</p>
                 </>
               )}
             </div>
@@ -882,7 +882,8 @@ export default function MobileChatPage() {
                 void startMeeting("create");
               }}
               loading={meetingLoading}
-              className="h-9 w-9 rounded-full bg-muted flex items-center justify-center text-foreground hover:bg-muted/70 disabled:opacity-60"
+              variant="ghost"
+              className="size-9 rounded-full bg-white/95 text-[#1D4ED8] hover:bg-blue-50 hover:text-[#1D4ED8] disabled:opacity-60"
               title={meetingLoading ? "Preparing..." : "Create meeting"}
               aria-label="Create meeting"
               size="icon"
@@ -896,7 +897,8 @@ export default function MobileChatPage() {
               }}
               disabled={!hasActiveMeeting}
               loading={meetingLoading}
-              className="h-9 w-9 rounded-full bg-muted flex items-center justify-center text-foreground hover:bg-muted/70 disabled:opacity-40"
+              variant="ghost"
+              className="size-9 rounded-full bg-white/95 text-[#1D4ED8] hover:bg-blue-50 hover:text-[#1D4ED8] disabled:opacity-40"
               title={
                 meetingLoading
                   ? "Preparing..."
@@ -914,7 +916,7 @@ export default function MobileChatPage() {
                 event.stopPropagation();
                 setShowChatDetails(true);
               }}
-              className="h-9 w-9 rounded-full bg-muted flex items-center justify-center text-foreground hover:bg-muted/70"
+              className="flex size-9 items-center justify-center rounded-full bg-white/95 text-[#1D4ED8] hover:bg-blue-50"
               title="Chat details"
               aria-label="Chat details"
             >
@@ -1133,7 +1135,7 @@ export default function MobileChatPage() {
       </div>
 
       {/* ── INPUT BAR ── */}
-      <div className="shrink-0 border-t border-border bg-card px-3 py-2.5 pb-[max(8px,env(safe-area-inset-bottom))]">
+      <div className="shrink-0 border-t border-border bg-card px-3 py-2.5">
         {selectedFiles.length > 0 ? (
           <div className="mb-2 flex flex-wrap gap-2">
             {selectedFiles.map((file, index) => (
@@ -1225,6 +1227,8 @@ export default function MobileChatPage() {
         <input ref={fileInputRef} type="file" multiple onChange={pickFiles} className="hidden" />
         <input ref={imageInputRef} type="file" multiple accept="image/*" onChange={pickFiles} className="hidden" />
       </div>
+
+      <div aria-hidden="true" className="shrink-0 bg-black" style={{ height: "env(safe-area-inset-bottom, 0px)" }} />
 
       {meetingOpen && !meetingMinimized ? (
         <div className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm px-3 py-6">

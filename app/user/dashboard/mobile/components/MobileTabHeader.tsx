@@ -3,7 +3,6 @@
 import { ArrowLeft, Bell } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
-import { Button } from "@/components/ui/button";
 import { usePlanAccess } from "@/components/plan-access-provider";
 import useUnreadMessages from "./useUnreadMessages";
 import PwaInstallButton from "@/components/pwa-install-button";
@@ -23,13 +22,14 @@ const delays = ["0s", "0.6s", "1.2s", "0.3s", "0.9s", "1.5s", "0.4s", "1.1s"];
 
 function AnimatedHeaderBg() {
   return (
-    <div className="absolute inset-0 pointer-events-none overflow-hidden">
-      <div className="absolute w-[200px] h-[200px] rounded-full bg-blue-400/15 dark:bg-blue-500/20 -top-[90px] -right-[30px]" />
-      <div className="absolute w-[140px] h-[140px] rounded-full bg-blue-500/15 dark:bg-blue-400/20 -bottom-[50px] -left-[10px]" />
+    <div aria-hidden="true" className="absolute inset-0 pointer-events-none overflow-hidden">
+      <div className="absolute w-[200px] h-[200px] rounded-full bg-white/[0.09] -top-[90px] -right-[30px]" />
+      <div className="absolute w-[140px] h-[140px] rounded-full bg-black/10 -bottom-[50px] -left-[10px]" />
+      <div className="absolute -bottom-[62px] -left-5 -right-5 h-[100px] rounded-t-full bg-white/[0.05] -rotate-2" />
       {particles.map((p, i) => (
         <div
           key={i}
-          className="absolute rounded-full bg-blue-400/50 dark:bg-white/35"
+          className={`absolute bg-white/20 motion-reduce:!animate-none ${i % 2 ? "rounded-[3px]" : "rounded-full"}`}
           style={{
             width: p.s,
             height: p.s,
@@ -70,74 +70,73 @@ export default function MobileTabHeader({
   const router = useRouter();
   const { isBasicPlan } = usePlanAccess();
   const unreadCount = useUnreadMessages();
-  const containerPaddingClass = compact ? "py-2.5" : "pt-3 pb-6";
+  const containerPaddingClass = compact ? "py-2.5" : "pt-3 pb-5";
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: -10 }}
+    <motion.header
+      initial={{ opacity: 0, y: -6 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ type: "spring", stiffness: 120, damping: 20 }}
-      className={`bg-card dark:bg-card border-b border-border text-foreground px-4 ${containerPaddingClass} flex items-center justify-between shadow-sm sticky top-0 z-30 relative overflow-hidden ${className}`}
+      className={`sticky top-0 z-30 flex shrink-0 items-center justify-between gap-2 overflow-hidden bg-[#1D4ED8] px-4 text-white shadow-sm dark:bg-[#1E40AF] ${containerPaddingClass} ${className}`}
     >
       <AnimatedHeaderBg />
-      <div className="relative z-10 flex-1">
-        {backHref ? (
-          <div className="flex items-center space-x-2">
-            <motion.div whileTap={{ scale: 0.9 }}>
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={() => router.push(backHref)}
-                className="text-foreground hover:bg-muted"
-                aria-label="Back"
-              >
-                <ArrowLeft className="w-5 h-5" />
-              </Button>
-            </motion.div>
+      <div className="relative z-10 flex min-w-0 flex-1 items-center gap-2">
+        {backHref && (
+          <>
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.9 }}
+              onClick={() => router.push(backHref)}
+              className="flex size-9 shrink-0 items-center justify-center rounded-full bg-white/95 text-[#1D4ED8] transition-colors hover:bg-blue-50 focus-visible:ring-2 focus-visible:ring-white"
+              aria-label={showBackLabel ? backLabel : "Back"}
+            >
+              <ArrowLeft className="size-5" />
+            </motion.button>
             {showBackLabel && (
               <button
                 onClick={() => router.push(backHref)}
-                className="text-sm font-semibold text-foreground"
+                className="hidden shrink-0 text-xs font-semibold text-white/90 min-[400px]:inline"
               >
                 {backLabel}
               </button>
             )}
-            <div>
-              <h2 className="text-base font-extrabold tracking-tight">{title}</h2>
-              {subtitle && <p className="text-[10px] text-muted-foreground font-medium">{subtitle}</p>}
-            </div>
-          </div>
-        ) : (
-          <div className="flex items-center">
-            <h2 className="text-base font-extrabold tracking-tight text-foreground px-1 py-0.5">{title}</h2>
-          </div>
+          </>
         )}
+        <div className="min-w-0">
+          <div className="inline-flex max-w-full rounded-[14px] border border-white/25 bg-black/15 px-3 py-1.5">
+            <h2 className="truncate text-base font-bold tracking-tight" title={title}>{title}</h2>
+          </div>
+          {subtitle && <p className="mt-1 truncate text-xs font-medium text-white/85">{subtitle}</p>}
+        </div>
       </div>
-      {rightSlot ? (
-        <div className="relative z-10 flex items-center gap-2">{rightSlot}</div>
-      ) : null}
-      {showBell && !isBasicPlan && (
-        <div className="relative z-10 flex items-center gap-2">
-          <PwaInstallButton className="rounded-md p-1 hover:bg-muted transition-colors text-foreground" />
-          <motion.button
-            whileTap={{ scale: 0.9 }}
-            className="relative flex h-10 w-10 items-center justify-center rounded-xl border border-border bg-card text-foreground shadow-sm transition-transform"
-            onClick={() => router.push("/user/dashboard/mobile/notifications")}
-            aria-label="Notifications"
-          >
-            <Bell className="w-4 h-4" />
-            {unreadCount > 0 && (
-              <motion.span
-                key={unreadCount}
-                initial={{ scale: 0 }}
-                animate={{ scale: 1 }}
-                transition={{ type: "spring", stiffness: 400, damping: 10 }}
-                className="absolute top-2.5 right-2.5 w-1.5 h-1.5 rounded-full bg-blue-600"
-              />
-            )}
-          </motion.button>
+      {(rightSlot || (showBell && !isBasicPlan)) && (
+        <div className="relative z-10 flex shrink-0 items-center gap-2">
+          {rightSlot}
+          {showBell && !isBasicPlan && (
+            <>
+              <PwaInstallButton className="flex size-9 items-center justify-center rounded-full bg-white/20 text-white transition-colors hover:bg-white/30" />
+              <motion.button
+                whileTap={{ scale: 0.9 }}
+                className="relative flex size-10 items-center justify-center rounded-full bg-white/95 text-[#1D4ED8] shadow-sm transition-transform"
+                onClick={() => router.push("/user/dashboard/mobile/notifications")}
+                aria-label={unreadCount ? `Notifications, ${unreadCount} unread` : "Notifications"}
+              >
+                <Bell className="size-5 fill-current" />
+                {unreadCount > 0 && (
+                  <motion.span
+                    key={unreadCount}
+                    initial={{ scale: 0 }}
+                    animate={{ scale: 1 }}
+                    className="absolute right-0 top-0 min-w-3.5 rounded-full bg-red-600 px-0.5 text-center text-[8px] font-bold leading-3.5 text-white"
+                  >
+                    {unreadCount > 99 ? "99+" : unreadCount}
+                  </motion.span>
+                )}
+              </motion.button>
+            </>
+          )}
         </div>
       )}
-    </motion.div>
+    </motion.header>
   );
 }
