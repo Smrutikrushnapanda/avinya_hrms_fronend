@@ -33,13 +33,12 @@ import {
   getAttendanceVerificationStatus,
   getEmployeeByUserId,
   getProfile,
-  revokeWebAuthnCredential,
 } from "@/app/api/api";
 import {
   checkWebAuthnCapabilities,
-  registerPwaWebAuthnCredential,
 } from "@/lib/webauthnAttendance";
 import { toast } from "sonner";
+import { PasskeyEnrollmentPanel, PasskeyApprovalPanel } from "@/components/passkey-enrollment-panel";
 import { resolveAttachmentUrl } from "@/lib/chat-utils";
 import MobileTabHeader from "../components/MobileTabHeader";
 
@@ -124,7 +123,6 @@ export default function MobileProfilePage() {
   const [hasUsablePasskey, setHasUsablePasskey] = useState<boolean>(false);
   const [currentRpId, setCurrentRpId] = useState<string | null>(null);
   const [webAuthnSupported, setWebAuthnSupported] = useState<boolean>(false);
-  const [passkeyBusy, setPasskeyBusy] = useState<boolean>(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const loadProfile = useCallback(async (isRefresh = false) => {
@@ -179,37 +177,6 @@ export default function MobileProfilePage() {
       if (stored) setLocalPhoto(stored);
     } catch { /* ignore */ }
   }, [loadProfile, loadSecurityCredentials]);
-
-  const handleRegisterPasskey = async () => {
-    if (passkeyBusy) return;
-    setPasskeyBusy(true);
-    try {
-      const res = await registerPwaWebAuthnCredential();
-      if (res.ok) {
-        toast.success("Device passkey registered!");
-        await loadSecurityCredentials();
-      } else if (!res.cancelled) {
-        toast.error(res.message || "Failed to register passkey.");
-      }
-    } finally {
-      setPasskeyBusy(false);
-    }
-  };
-
-  const handleRevokePasskey = async (id: string) => {
-    if (passkeyBusy) return;
-    setPasskeyBusy(true);
-    try {
-      await revokeWebAuthnCredential(id);
-      toast.success("Device passkey revoked.");
-      await loadSecurityCredentials();
-    } catch (err: unknown) {
-      const apiErr = err as { response?: { data?: { message?: string } } };
-      toast.error(apiErr?.response?.data?.message || "Failed to revoke passkey.");
-    } finally {
-      setPasskeyBusy(false);
-    }
-  };
 
   const handlePickPhoto = () => {
     fileInputRef.current?.click();
@@ -371,7 +338,7 @@ export default function MobileProfilePage() {
                     : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
                 }`}
               >
-                {hasUsablePasskey ? "Registered" : "Setup Required"}
+                {hasUsablePasskey ? "Passkey on this domain" : "Setup Required"}
               </span>
             </div>
             {currentRpId ? (
@@ -381,7 +348,7 @@ export default function MobileProfilePage() {
             ) : null}
             {webAuthnCreds.length === 0 ? (
               <p className="text-xs text-muted-foreground italic py-1">
-                No passkeys registered for this browser yet.
+                No web passkeys registered for your account yet.
               </p>
             ) : (
               <div className="space-y-2">
@@ -410,29 +377,16 @@ export default function MobileProfilePage() {
                         {cred.rpId ? ` • ${cred.rpId}` : ""}
                       </p>
                     </div>
-                    <button
-                      onClick={() => void handleRevokePasskey(cred.id)}
-                      disabled={passkeyBusy}
-                      className="text-xs text-rose-600 hover:text-rose-700 font-semibold flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/30 disabled:opacity-50"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      Revoke
-                    </button>
+
                   </div>
                 ))}
               </div>
             )}
-            <button
-              onClick={() => void handleRegisterPasskey()}
-              disabled={!webAuthnSupported || passkeyBusy}
-              className="w-full rounded-xl bg-primary text-primary-foreground font-semibold text-xs py-2.5 hover:opacity-90 transition disabled:opacity-50"
-            >
-              {passkeyBusy
-                ? "Please wait..."
-                : webAuthnSupported
-                ? "Register This Device Passkey"
-                : "WebAuthn Not Supported on This Browser"}
-            </button>
+            <p className="text-xs text-muted-foreground">{webAuthnCreds.length} registered web passkeys (maximum 2). Contact HR/Admin to revoke a lost or unused passkey.</p>
+            {webAuthnSupported ? <div className="space-y-4 border-t pt-3">
+              <PasskeyEnrollmentPanel onRegistered={() => { toast.success("Device passkey registered."); void loadSecurityCredentials(); }} />
+              <PasskeyApprovalPanel />
+            </div> : <p className="text-xs text-muted-foreground">This browser does not report a platform authenticator.</p>}
           </div>
         </Accordion>
 

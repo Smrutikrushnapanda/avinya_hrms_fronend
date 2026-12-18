@@ -31,7 +31,6 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { AttendancePasskeyRecoveryDialog } from "@/components/attendance-passkey-recovery-dialog";
 import {
-  completeMandatoryPasskeySetupAndAuth,
   verifyPwaWebAuthnForAttendance,
 } from "@/lib/webauthnAttendance";
 import {
@@ -284,10 +283,6 @@ export default function MobileDashboardPage() {
   const [isPunchVerifying, setIsPunchVerifying] = useState(false);
   const isPunchVerifyingRef = useRef(false);
   const [showMandatoryPasskeyDialog, setShowMandatoryPasskeyDialog] = useState(false);
-  const [mandatoryPasskeyAction, setMandatoryPasskeyAction] = useState<"check-in" | "check-out">("check-in");
-  const [mandatoryPasskeyBusy, setMandatoryPasskeyBusy] = useState(false);
-  const mandatoryPasskeyBusyRef = useRef(false);
-  const [mandatoryPasskeyError, setMandatoryPasskeyError] = useState<string | null>(null);
   const [showRecoveryDialog, setShowRecoveryDialog] = useState(false);
   const pendingVerificationRef = useRef<{
     verificationProofToken?: string;
@@ -992,8 +987,6 @@ const map: Record<string, { status: AttendanceStatus; inTime?: string; outTime?:
 
       if (result.status === "needs_setup") {
         pendingVerificationRef.current = null;
-        setMandatoryPasskeyAction(action);
-        setMandatoryPasskeyError(null);
         setShowMandatoryPasskeyDialog(true);
         return;
       }
@@ -1033,54 +1026,6 @@ const map: Record<string, { status: AttendanceStatus; inTime?: string; outTime?:
       isPunchVerifyingRef.current = false;
       setIsPunchVerifying(false);
     }
-  };
-
-  const handleSetupMandatoryPasskey = async () => {
-    if (mandatoryPasskeyBusyRef.current) return;
-    mandatoryPasskeyBusyRef.current = true;
-    setMandatoryPasskeyBusy(true);
-    setMandatoryPasskeyError(null);
-    try {
-      const result = await completeMandatoryPasskeySetupAndAuth(
-        mandatoryPasskeyAction
-      );
-
-      if (result.status === "verified") {
-        pendingVerificationRef.current = {
-          verificationProofToken: result.verificationProofToken,
-        };
-        setShowMandatoryPasskeyDialog(false);
-        setMandatoryPasskeyError(null);
-        setOpen(true);
-        return;
-      }
-
-      if (result.credentialRegisteredNeedsAuth) {
-        setShowMandatoryPasskeyDialog(false);
-        setMandatoryPasskeyError(null);
-        toast.info(
-          result.message ||
-            "Passkey registered! Tap Punch again to complete verification."
-        );
-        return;
-      }
-
-      setMandatoryPasskeyError(
-        result.message ||
-          "Passkey setup did not complete. Please retry or cancel attendance."
-      );
-    } finally {
-      mandatoryPasskeyBusyRef.current = false;
-      setMandatoryPasskeyBusy(false);
-    }
-  };
-
-  const handleCancelMandatoryPasskey = () => {
-    if (mandatoryPasskeyBusyRef.current) return;
-    pendingVerificationRef.current = null;
-    setMandatoryPasskeyError(null);
-    setShowMandatoryPasskeyDialog(false);
-    toast.info("Attendance cancelled. Passkey setup is required to punch.");
   };
 
   // ── Derived values
@@ -1195,73 +1140,10 @@ const map: Record<string, { status: AttendanceStatus; inTime?: string; outTime?:
 
       </MobileHomeHeader>
 
-      {/* ── Mandatory One-Time Passkey Setup Dialog ── */}
-      <Dialog
-        open={showMandatoryPasskeyDialog}
-        onOpenChange={(v) => {
-          if (!v && !mandatoryPasskeyBusy) {
-            handleCancelMandatoryPasskey();
-          }
-        }}
-      >
-        <DialogContent
-          className="max-w-sm rounded-2xl"
-          onEscapeKeyDown={(e) => {
-            if (mandatoryPasskeyBusy) e.preventDefault();
-          }}
-          onInteractOutside={(e) => {
-            if (mandatoryPasskeyBusy) e.preventDefault();
-          }}
-        >
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-base">
-              <ShieldCheck className="w-5 h-5 text-blue-600" />
-              Secure Your Attendance
-            </DialogTitle>
-          </DialogHeader>
-          <p className="text-sm text-muted-foreground leading-relaxed">
-            Set up your device passkey to securely verify your identity before marking attendance. This is a one-time setup.
-          </p>
-
-          {mandatoryPasskeyError ? (
-            <div className="rounded-xl border border-rose-200 bg-rose-50 dark:border-rose-900/50 dark:bg-rose-950/30 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
-              {mandatoryPasskeyError}
-            </div>
-          ) : null}
-
-          <div className="flex flex-col gap-2 mt-2">
-            <Button
-              onClick={() => void handleSetupMandatoryPasskey()}
-              disabled={mandatoryPasskeyBusy}
-              className="w-full rounded-xl"
-            >
-              {mandatoryPasskeyBusy ? (
-                <>
-                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                  Setting Up Passkey...
-                </>
-              ) : mandatoryPasskeyError ? (
-                "Retry Passkey Setup"
-              ) : (
-                "Set Up Passkey"
-              )}
-            </Button>
-            <Button
-              variant="outline"
-              onClick={handleCancelMandatoryPasskey}
-              disabled={mandatoryPasskeyBusy}
-              className="w-full rounded-xl"
-            >
-              Cancel
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
-
-      {/* ── Controlled Passkey Retry & Recovery Prompt ── */}
       <AttendancePasskeyRecoveryDialog
-        open={showRecoveryDialog}
-        onOpenChange={setShowRecoveryDialog}
+        open={showRecoveryDialog || showMandatoryPasskeyDialog}
+        initialSetup={showMandatoryPasskeyDialog}
+        onOpenChange={(value) => { setShowRecoveryDialog(value); if (!value) setShowMandatoryPasskeyDialog(false); }}
         accountName={user.name}
         loginId={user.userName}
         action={isCheckedIn ? "check-out" : "check-in"}

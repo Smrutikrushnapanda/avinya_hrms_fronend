@@ -30,6 +30,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog";
 import { Save, Loader2, MapPin, Clock, Shield, AlertCircle, Wifi, Plus, Pencil, Trash2, Building2 } from "lucide-react";
 import { toast } from "sonner";
+import { AdminPasskeyManagement } from "@/components/admin-passkey-management";
 
 interface AttendanceSettings {
   id?: string;
@@ -1515,6 +1516,7 @@ export default function AttendanceSettingsPage() {
                       </div>
                     </>
                   )}
+                  <AdminPasskeyManagement />
                 </div>
               </div>
             </CardContent>

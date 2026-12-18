@@ -11,7 +11,7 @@ import "@fontsource-variable/inter";
 export const metadata: Metadata = {
   title: "Avinya HRMS – Reinventing the Way You Work",
   description: "Streamline your workforce with Avinya HRMS – your all-in-one solution for modern human resource management.",
-  manifest: "/manifest.json",
+  manifest: "/manifest.webmanifest",
   icons: {
     icon: [
       { url: "/favicon.ico", sizes: "any" },
@@ -33,6 +33,8 @@ export const viewport: Viewport = {
   maximumScale: 1,
   interactiveWidget: "resizes-content",
   themeColor: [
+    { media: "(display-mode: standalone)", color: "#000000" },
+    { media: "(max-width: 767px)", color: "#000000" },
     { media: "(prefers-color-scheme: light)", color: "#ffffff" },
     { media: "(prefers-color-scheme: dark)", color: "#0a0a0a" },
   ],

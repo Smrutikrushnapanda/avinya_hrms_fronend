@@ -23,6 +23,12 @@ const serwist = new Serwist({
   navigationPreload: true,
   runtimeCaching: [
     {
+      // Keep installed-web-app metadata fresh, even when an older cache exists.
+      matcher: ({ url }) => url.origin === self.location.origin &&
+        ["/manifest.json", "/manifest.webmanifest"].includes(url.pathname),
+      handler: new NetworkOnly({ fetchOptions: { cache: "no-store" } }),
+    },
+    {
       matcher: ({ url }) => /^\/(?:leave|wfh)\/email-(?:configuration|deliveries)(?:\/|$)/.test(url.pathname),
       handler: new NetworkOnly({ fetchOptions: { cache: "no-store" } }),
     },

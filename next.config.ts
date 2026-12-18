@@ -5,6 +5,9 @@ const withSerwist = withSerwistInit({
   swSrc: "sw.ts",
   swDest: "public/sw.js",
   disable: process.env.NODE_ENV === "development",
+  // Never precache the install manifest: Android WebAPK updates need its
+  // latest theme color from the server, not a previous deployment.
+  globPublicPatterns: ["**/!(manifest.json|manifest.webmanifest)"],
 });
 
 const nextConfig: NextConfig = {
@@ -43,6 +46,14 @@ const nextConfig: NextConfig = {
           },
         ],
       },
+      ...["/manifest.json", "/manifest.webmanifest"].map((source) => ({
+        source,
+        headers: [
+          { key: "Cache-Control", value: "no-store, max-age=0, must-revalidate" },
+          { key: "CDN-Cache-Control", value: "no-store" },
+          { key: "Vercel-CDN-Cache-Control", value: "no-store" },
+        ],
+      })),
       {
         // Force browsers to always fetch the latest service worker
         source: "/sw.js",

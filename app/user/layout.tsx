@@ -48,7 +48,7 @@ function UserLayoutContent({ children }: { children: ReactNode }) {
   }
 
   return (
-    <div className="employee-shell flex h-dvh min-h-screen flex-col bg-background text-foreground">
+    <div className={`employee-shell flex h-dvh min-h-screen flex-col text-foreground ${isMobileDashboard ? "bg-black pt-[env(safe-area-inset-top,0px)] pl-[env(safe-area-inset-left,0px)] pr-[env(safe-area-inset-right,0px)]" : "bg-background"}`}>
       {!isMobileDashboard && (
         <div className="shrink-0">
           <Topbar />

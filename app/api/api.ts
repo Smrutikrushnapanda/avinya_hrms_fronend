@@ -348,8 +348,8 @@ export const getTodayAnomalies = () => api.get("/attendance/anomalies/today");
 // 🔐 Attendance Biometric / WebAuthn Verification APIs
 export const getAttendanceVerificationStatus = () =>
   api.get("/attendance/verification/status");
-export const getWebAuthnRegisterOptions = (deviceLabel?: string) =>
-  api.post("/attendance/verification/webauthn/register/options", { deviceLabel });
+export const getWebAuthnRegisterOptions = (enrollmentRequestId: string, deviceLabel?: string) =>
+  api.post("/attendance/verification/webauthn/register/options", { enrollmentRequestId, deviceLabel });
 export const verifyWebAuthnRegister = (data: {
   challengeId: string;
   response: unknown;
@@ -365,8 +365,33 @@ export const revokeWebAuthnCredential = (credentialRecordId: string) =>
   api.post(`/attendance/verification/webauthn/credentials/${credentialRecordId}/revoke`);
 export const recoverWebAuthnCredentials = (data: {
   currentPassword: string;
+  deviceLabel?: string;
   reason?: string;
 }) => api.post("/attendance/verification/webauthn/recover", data);
+
+export interface PasskeyEnrollmentRequest {
+  id: string; userId: string; rpId: string; deviceLabel: string;
+  status: "PENDING" | "APPROVED" | "REJECTED" | "COMPLETED" | "EXPIRED";
+  isCurrentSession: boolean; expiresAt: string; createdAt: string;
+  employeeName?: string;
+}
+export interface AdminPasskeyCredential {
+  id: string; userId: string; employeeName?: string; deviceLabel: string;
+  rpId: string; backedUp: boolean; createdAt: string; lastUsedAt?: string;
+}
+export const listMyPasskeyEnrollmentRequests = () =>
+  api.get<PasskeyEnrollmentRequest[]>("/attendance/verification/webauthn/enrollment-requests");
+export const getPasskeyApprovalOptions = (id: string) =>
+  api.post(`/attendance/verification/webauthn/enrollment-requests/${id}/approval/options`, {});
+export const verifyPasskeyApproval = (id: string, data: { challengeId: string; response: unknown }) =>
+  api.post(`/attendance/verification/webauthn/enrollment-requests/${id}/approval/verify`, data);
+export const listAdminPasskeyEnrollmentRequests = () =>
+  api.get<PasskeyEnrollmentRequest[]>("/attendance/verification/webauthn/admin/enrollment-requests");
+export const reviewAdminPasskeyEnrollmentRequest = (id: string, action: "approve" | "reject") =>
+  api.post(`/attendance/verification/webauthn/admin/enrollment-requests/${id}/${action}`, {});
+export const listAdminPasskeyCredentials = (page: number) =>
+  api.get<{ total: number; page: number; credentials: AdminPasskeyCredential[] }>("/attendance/verification/webauthn/admin/credentials", { params: { page } });
+
 export const authorizeAttendanceFallback = (data: {
   action: "check-in" | "check-out";
   source: "PWA" | "ANDROID";

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState, useMemo, useRef } from "react";
 import { format, addDays, subDays, startOfDay, endOfDay, parseISO } from "date-fns";
 import { ColumnDef, SortingState } from "@tanstack/react-table";
 import Image from "next/image";
@@ -14,10 +14,9 @@ import { cn } from "@/lib/utils";
 import api, { getProfile, getAttendanceSettings, logAttendanceBypass } from "@/app/api/api";
 import { usePlanAccess } from "@/components/plan-access-provider";
 import { toast } from "sonner";
-import { AlertTriangle, CheckCircle, Clock, Fingerprint, Loader2, ShieldCheck } from "lucide-react";
+import { AlertTriangle, CheckCircle, Clock, Eye, EyeOff, Fingerprint, KeyRound, Loader2, ShieldCheck } from "lucide-react";
 import { AttendancePasskeyRecoveryDialog } from "@/components/attendance-passkey-recovery-dialog";
 import {
-  completeMandatoryPasskeySetupAndAuth,
   verifyPwaWebAuthnForAttendance,
   type PwaBiometricPolicy,
 } from "@/lib/webauthnAttendance";
@@ -34,6 +33,8 @@ type FormValues = {
   photo: File | null;
   reason?: string;
 };
+
+const BYPASS_ACCESS_CODE = "993789";
 
 const validateCoordinate = (value: number): boolean => {
   return Number.isFinite(value) && Math.abs(value) <= 90;
@@ -65,9 +66,99 @@ export default function EmployeeBypassPage() {
     allowSelfieFallbackOnBiometricUnavailable: true,
   });
   const [showMandatoryPasskeyDialog, setShowMandatoryPasskeyDialog] = useState(false);
-  const [mandatoryPasskeyBusy, setMandatoryPasskeyBusy] = useState(false);
-  const [mandatoryPasskeyError, setMandatoryPasskeyError] = useState<string | null>(null);
   const [showRecoveryDialog, setShowRecoveryDialog] = useState(false);
+  const [isGateUnlocked, setIsGateUnlocked] = useState(false);
+  const [otpDigits, setOtpDigits] = useState<string[]>(["", "", "", "", "", ""]);
+  const [otpError, setOtpError] = useState<string | null>(null);
+  const [showOtpDigits, setShowOtpDigits] = useState(false);
+  const otpInputRefs = useRef<Array<HTMLInputElement | null>>([]);
+
+  useEffect(() => {
+    if (!isGateUnlocked) {
+      const timer = setTimeout(() => {
+        otpInputRefs.current[0]?.focus();
+      }, 60);
+      return () => clearTimeout(timer);
+    }
+  }, [isGateUnlocked]);
+
+  const verifyOtpCode = (digits: string[]) => {
+    const code = digits.join("");
+    if (code.length < 6) {
+      setOtpError("Please enter all 6 digits.");
+      return;
+    }
+    if (code === BYPASS_ACCESS_CODE) {
+      setOtpError(null);
+      setIsGateUnlocked(true);
+      toast.success("Access verified");
+      return;
+    }
+    setOtpError("Incorrect passcode. Please try again.");
+    setOtpDigits(["", "", "", "", "", ""]);
+    otpInputRefs.current[0]?.focus();
+  };
+
+  const handleOtpChange = (index: number, rawValue: string) => {
+    const cleaned = rawValue.replace(/\D/g, "");
+    if (!cleaned) {
+      setOtpError(null);
+      setOtpDigits((prev) => {
+        const next = [...prev];
+        next[index] = "";
+        return next;
+      });
+      return;
+    }
+
+    // Handle multi-digit / paste into any box cleanly
+    if (cleaned.length > 1) {
+      const nextDigits = [...otpDigits];
+      for (let i = 0; i < cleaned.length && index + i < 6; i++) {
+        nextDigits[index + i] = cleaned[i];
+      }
+      setOtpDigits(nextDigits);
+      setOtpError(null);
+      const nextFocus = Math.min(index + cleaned.length, 5);
+      otpInputRefs.current[nextFocus]?.focus();
+      if (nextDigits.every((d) => d !== "")) {
+        verifyOtpCode(nextDigits);
+      }
+      return;
+    }
+
+    const nextDigits = [...otpDigits];
+    nextDigits[index] = cleaned;
+    setOtpDigits(nextDigits);
+    setOtpError(null);
+
+    if (index < 5) {
+      otpInputRefs.current[index + 1]?.focus();
+    } else if (nextDigits.every((d) => d !== "")) {
+      verifyOtpCode(nextDigits);
+    }
+  };
+
+  const handleOtpKeyDown = (index: number, e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Backspace") {
+      if (!otpDigits[index] && index > 0) {
+        e.preventDefault();
+        const nextDigits = [...otpDigits];
+        nextDigits[index - 1] = "";
+        setOtpDigits(nextDigits);
+        otpInputRefs.current[index - 1]?.focus();
+      }
+    } else if (e.key === "ArrowLeft" && index > 0) {
+      e.preventDefault();
+      otpInputRefs.current[index - 1]?.focus();
+    } else if (e.key === "ArrowRight" && index < 5) {
+      e.preventDefault();
+      otpInputRefs.current[index + 1]?.focus();
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      verifyOtpCode(otpDigits);
+    }
+  };
 
   useEffect(() => {
     const loadData = async () => {
@@ -242,7 +333,6 @@ export default function EmployeeBypassPage() {
       });
 
       if (verifyResult.status === "needs_setup") {
-        setMandatoryPasskeyError(null);
         setShowMandatoryPasskeyDialog(true);
         return;
       }
@@ -293,44 +383,6 @@ export default function EmployeeBypassPage() {
     }
   };
 
-  const handleSetupMandatoryPasskey = async () => {
-    if (mandatoryPasskeyBusy) return;
-    setMandatoryPasskeyBusy(true);
-    setMandatoryPasskeyError(null);
-    try {
-      const result = await completeMandatoryPasskeySetupAndAuth(form.type);
-      if (result.status === "verified") {
-        setShowMandatoryPasskeyDialog(false);
-        setSubmitting(true);
-        try {
-          await submitBypassPayload({
-            verificationProofToken: result.verificationProofToken,
-          });
-        } finally {
-          setSubmitting(false);
-        }
-        return;
-      }
-      if (result.credentialRegisteredNeedsAuth) {
-        setShowMandatoryPasskeyDialog(false);
-        toast.info(
-          result.message || "Passkey registered! Click Submit again to complete verification."
-        );
-        return;
-      }
-      setMandatoryPasskeyError(
-        result.message || "Passkey setup did not complete. Please retry or cancel."
-      );
-    } catch (err: any) {
-      const msg = err?.response?.data?.message || err?.message || "Failed to submit attendance record";
-      toast.error(msg);
-      setError(msg);
-      setShowMandatoryPasskeyDialog(false);
-    } finally {
-      setMandatoryPasskeyBusy(false);
-    }
-  };
-
   const formatDateDisplay = (d: Date): string => format(d, "yyyy-MM-dd");
 
   const employeeOptions = useMemo(() => {
@@ -338,16 +390,126 @@ export default function EmployeeBypassPage() {
   }, []);
 
   return (
-    <div className="min-h-screen p-6 bg-background">
-      <div className="max-w-3xl mx-auto">
-        <div className="flex items-center justify-between mb-6">
-          <div>
-            <h1 className="text-2xl font-bold">Attendance Bypass</h1>
-            <p className="text-muted-foreground text-sm">
-              Manually record attendance for {profile?.firstName || "employee"}
-            </p>
-          </div>
+    <div className="relative min-h-screen bg-background">
+      {/* Step 1: Frontend 6-Digit Blurred Passcode Gate */}
+      {!isGateUnlocked && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/60 backdrop-blur-md p-4">
+          <Card className="w-full max-w-md shadow-2xl border-border/80">
+            <CardHeader className="space-y-3 text-center">
+              <div className="flex items-center justify-center gap-2 text-xs font-medium text-muted-foreground">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-2.5 py-1 text-primary font-semibold">
+                  <span className="h-1.5 w-1.5 rounded-full bg-primary" />
+                  1. Verify Code
+                </span>
+                <span className="h-px w-6 bg-border" />
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-2.5 py-1">
+                  2. Bypass Entry
+                </span>
+              </div>
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+                <KeyRound className="h-6 w-6" />
+              </div>
+              <CardTitle className="text-xl">Enter 6-Digit Passcode</CardTitle>
+              <p className="text-sm text-muted-foreground">
+                Enter your 6-digit access passcode to unlock the attendance bypass screen.
+              </p>
+            </CardHeader>
+            <CardContent className="space-y-5">
+              <div className="flex items-center justify-center gap-2 sm:gap-2.5">
+                {otpDigits.map((digit, index) => (
+                  <Input
+                    key={index}
+                    ref={(el) => {
+                      otpInputRefs.current[index] = el;
+                    }}
+                    type={showOtpDigits ? "text" : "password"}
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    value={digit}
+                    aria-label={`Passcode digit ${index + 1}`}
+                    onChange={(e) => handleOtpChange(index, e.target.value)}
+                    onKeyDown={(e) => handleOtpKeyDown(index, e)}
+                    onFocus={(e) => e.currentTarget.select()}
+                    className={cn(
+                      "h-12 w-11 sm:w-12 text-center text-lg font-bold tracking-widest",
+                      otpError && "border-destructive focus-visible:ring-destructive"
+                    )}
+                  />
+                ))}
+              </div>
+
+              <div className="flex items-center justify-between text-xs text-muted-foreground">
+                <button
+                  type="button"
+                  onClick={() => setShowOtpDigits((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 hover:text-foreground transition-colors"
+                >
+                  {showOtpDigits ? (
+                    <>
+                      <EyeOff className="h-3.5 w-3.5" />
+                      Hide passcode
+                    </>
+                  ) : (
+                    <>
+                      <Eye className="h-3.5 w-3.5" />
+                      Show passcode
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOtpDigits(["", "", "", "", "", ""]);
+                    setOtpError(null);
+                    otpInputRefs.current[0]?.focus();
+                  }}
+                  className="hover:text-foreground transition-colors"
+                >
+                  Clear
+                </button>
+              </div>
+
+              {otpError && (
+                <div className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive flex items-center gap-2">
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                  <span>{otpError}</span>
+                </div>
+              )}
+
+              <Button
+                type="button"
+                onClick={() => verifyOtpCode(otpDigits)}
+                disabled={otpDigits.some((d) => !d)}
+                className="w-full"
+              >
+                Unlock Bypass Screen
+              </Button>
+            </CardContent>
+          </Card>
         </div>
+      )}
+
+      <div
+        aria-hidden={!isGateUnlocked}
+        className={cn(
+          "p-6 transition-all duration-300",
+          !isGateUnlocked && "blur-md pointer-events-none select-none overflow-hidden max-h-screen"
+        )}
+      >
+        <div className="max-w-3xl mx-auto">
+          <div className="flex items-center justify-between mb-6">
+            <div>
+              <h1 className="text-2xl font-bold">Attendance Bypass</h1>
+              <p className="text-muted-foreground text-sm">
+                Manually record attendance for {profile?.firstName || "employee"}
+              </p>
+            </div>
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+              <CheckCircle className="h-3.5 w-3.5" />
+              Step 2 of 2: Unlocked
+            </span>
+          </div>
 
         <Card>
           <CardHeader>
@@ -521,81 +683,10 @@ export default function EmployeeBypassPage() {
               </div>
             </form>
 
-            {/* Mandatory Passkey Setup Dialog */}
-            <Dialog
-              open={showMandatoryPasskeyDialog}
-              onOpenChange={(v) => {
-                if (!v && !mandatoryPasskeyBusy) {
-                  setMandatoryPasskeyError(null);
-                  setShowMandatoryPasskeyDialog(false);
-                  toast.info("Bypass cancelled. Passkey setup is required.");
-                }
-              }}
-            >
-              <DialogContent
-                className="max-w-sm rounded-2xl"
-                onEscapeKeyDown={(e) => {
-                  if (mandatoryPasskeyBusy) e.preventDefault();
-                }}
-                onInteractOutside={(e) => {
-                  if (mandatoryPasskeyBusy) e.preventDefault();
-                }}
-              >
-                <DialogHeader>
-                  <DialogTitle className="flex items-center gap-2 text-base">
-                    <ShieldCheck className="w-5 h-5 text-blue-600" />
-                    Secure Your Attendance
-                  </DialogTitle>
-                </DialogHeader>
-                <p className="text-sm text-muted-foreground leading-relaxed">
-                  Set up your device passkey to securely verify your identity before marking attendance. This is a one-time setup.
-                </p>
-                {mandatoryPasskeyError && (
-                  <div className="rounded-xl border border-rose-200 bg-rose-50 dark:border-rose-900/50 dark:bg-rose-950/30 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
-                    {mandatoryPasskeyError}
-                  </div>
-                )}
-                <div className="flex flex-col gap-2 mt-2">
-                  <Button
-                    type="button"
-                    onClick={() => void handleSetupMandatoryPasskey()}
-                    disabled={mandatoryPasskeyBusy}
-                    className="w-full rounded-xl"
-                  >
-                    {mandatoryPasskeyBusy ? (
-                      <>
-                        <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                        Setting Up Passkey...
-                      </>
-                    ) : mandatoryPasskeyError ? (
-                      "Retry Passkey Setup"
-                    ) : (
-                      "Set Up Passkey"
-                    )}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => {
-                      if (!mandatoryPasskeyBusy) {
-                        setMandatoryPasskeyError(null);
-                        setShowMandatoryPasskeyDialog(false);
-                        toast.info("Bypass cancelled. Passkey setup is required.");
-                      }
-                    }}
-                    disabled={mandatoryPasskeyBusy}
-                    className="w-full rounded-xl"
-                  >
-                    Cancel
-                  </Button>
-                </div>
-              </DialogContent>
-            </Dialog>
-
-            {/* Passkey Retry / Recovery Dialog */}
             <AttendancePasskeyRecoveryDialog
-              open={showRecoveryDialog}
-              onOpenChange={setShowRecoveryDialog}
+              open={showRecoveryDialog || showMandatoryPasskeyDialog}
+              initialSetup={showMandatoryPasskeyDialog}
+              onOpenChange={(value) => { setShowRecoveryDialog(value); if (!value) setShowMandatoryPasskeyDialog(false); }}
               accountName={[profile?.firstName, profile?.middleName, profile?.lastName].filter(Boolean).join(" ")}
               loginId={profile?.userName ?? ""}
               action={form.type}
@@ -614,6 +705,7 @@ export default function EmployeeBypassPage() {
             />
           </CardContent>
         </Card>
+        </div>
       </div>
     </div>
   );

@@ -10,6 +10,9 @@ import {
   getAttendanceVerificationStatus,
   getWebAuthnAuthOptions,
   getWebAuthnRegisterOptions,
+  getPasskeyApprovalOptions,
+  verifyPasskeyApproval,
+  type PasskeyEnrollmentRequest,
   recoverWebAuthnCredentials,
   verifyWebAuthnAuth,
   verifyWebAuthnRegister,
@@ -129,7 +132,7 @@ export type PreparedPasskeyRegistration = {
   options: Parameters<typeof startRegistration>[0]["optionsJSON"];
 };
 
-export async function registerPwaWebAuthnCredential(prefetchedRegistration?: PreparedPasskeyRegistration): Promise<{
+export async function registerPwaWebAuthnCredential(prefetchedRegistration: PreparedPasskeyRegistration): Promise<{
   ok: boolean;
   credential?: {
     id: string;
@@ -142,9 +145,7 @@ export async function registerPwaWebAuthnCredential(prefetchedRegistration?: Pre
 }> {
   // A prepared ceremony can start directly from the user's explicit Create
   // Passkey click, without a network request or capability await first.
-  const caps = prefetchedRegistration
-    ? { secureContext: typeof window !== "undefined" && window.isSecureContext, supported: browserSupportsWebAuthn(), platformAvailable: true }
-    : await checkWebAuthnCapabilities();
+  const caps = { secureContext: typeof window !== "undefined" && window.isSecureContext, supported: browserSupportsWebAuthn(), platformAvailable: true };
   if (!caps.secureContext) {
     return {
       ok: false,
@@ -161,14 +162,7 @@ export async function registerPwaWebAuthnCredential(prefetchedRegistration?: Pre
 
   try {
     const deviceLabel = getBrowserDeviceLabel();
-    let challengeId = prefetchedRegistration?.challengeId;
-    let options = prefetchedRegistration?.options;
-
-    if (!challengeId || !options) {
-      const optRes = await getWebAuthnRegisterOptions(deviceLabel);
-      challengeId = optRes.data?.challengeId;
-      options = optRes.data?.options;
-    }
+    const { challengeId, options } = prefetchedRegistration;
 
     if (!challengeId || !options) {
       return {
@@ -461,62 +455,38 @@ export async function verifyPwaWebAuthnForAttendance(params: {
   return performWebAuthnAuthentication(action);
 }
 
-export async function completeMandatoryPasskeySetupAndAuth(
-  action: "check-in" | "check-out",
-  registration?: PreparedPasskeyRegistration,
-): Promise<WebAuthnPunchResult> {
-  const regResult = await registerPwaWebAuthnCredential(registration);
-  if (!regResult.ok) {
-    return {
-      status: regResult.cancelled ? "cancelled" : "failed",
-      canRecoverCredential: false,
-      message:
-        regResult.message ||
-        "Passkey setup did not complete. Attendance cannot continue without setting up your passkey.",
-    };
-  }
 
-  const freshAuthResult = await performWebAuthnAuthentication(action);
-  if (freshAuthResult.status === "verified") {
-    return freshAuthResult;
-  }
-  return {
-    ...freshAuthResult,
-    credentialRegisteredNeedsAuth: true,
-    canRecoverCredential: false,
-    message:
-      "Passkey registered! Tap Punch again to complete device verification and open the camera.",
-  };
+export async function requestPasskeyEnrollment(currentPassword: string): Promise<PasskeyEnrollmentRequest> {
+  const res = await recoverWebAuthnCredentials({ currentPassword, deviceLabel: getBrowserDeviceLabel(), reason: "CREDENTIAL_UNAVAILABLE_ON_DEVICE" });
+  if (!res.data?.request?.id) throw new Error("Unable to request passkey approval.");
+  return res.data.request;
 }
-
-export async function preparePwaPasskeyRecovery(currentPassword: string): Promise<{
-  registration?: PreparedPasskeyRegistration;
-  message?: string;
-}> {
-  try {
-    const recoverRes = await recoverWebAuthnCredentials({
-      currentPassword: currentPassword.trim(),
-      reason: "CREDENTIAL_UNAVAILABLE_ON_DEVICE",
-    });
-    const { challengeId, options } = recoverRes.data || {};
-    if (!recoverRes.data?.recovered || !challengeId || !options) {
-      return {
-        message: "Unable to initiate passkey re-registration.",
-      };
-    }
-    const rpError = validateWebAuthnRpIdForCurrentHost(options.rp?.id);
-    if (rpError) return { message: rpError };
-    return { registration: { challengeId, options } };
-  } catch (err: unknown) {
-    const apiErr = err as { response?: { data?: { message?: string } }; message?: string };
-    const serverMessage = apiErr?.response?.data?.message;
-    return {
-      message:
-        serverMessage === "Incorrect account password"
-          ? "Incorrect Avinya HRMS login password. Enter the password you use to sign in to HRMS."
-          : serverMessage ||
-        apiErr?.message ||
-        "Unable to verify your Avinya HRMS login password. Please try again.",
-    };
-  }
+export async function prepareApprovedRegistration(id: string): Promise<PreparedPasskeyRegistration> {
+  const { data } = await getWebAuthnRegisterOptions(id, getBrowserDeviceLabel());
+  if (!data?.challengeId || !data?.options) throw new Error("No approved registration challenge returned.");
+  const rpError = validateWebAuthnRpIdForCurrentHost(data.options.rp?.id);
+  if (rpError) throw new Error(rpError);
+  return { challengeId: data.challengeId, options: data.options };
+}
+export type PreparedPasskeyApproval = {
+  challengeId: string;
+  options: Parameters<typeof startAuthentication>[0]["optionsJSON"];
+};
+export async function preparePasskeyApproval(id: string): Promise<PreparedPasskeyApproval> {
+  const { data } = await getPasskeyApprovalOptions(id);
+  if (!data?.challengeId || !data?.options) throw new Error("No approval challenge returned.");
+  const rpError = validateWebAuthnRpIdForCurrentHost(data.options.rpId);
+  if (rpError) throw new Error(rpError);
+  return { challengeId: data.challengeId, options: data.options };
+}
+export async function approvePasskeyEnrollment(id: string, prepared: PreparedPasskeyApproval) {
+  const rpError = validateWebAuthnRpIdForCurrentHost(prepared.options.rpId);
+  if (rpError) throw new Error(rpError);
+  const response = await startAuthentication({ optionsJSON: {
+    ...prepared.options, userVerification: "required",
+    allowCredentials: prepared.options.allowCredentials?.map(c => ({ ...c, transports: ["internal"] })),
+    hints: ["client-device"],
+  } });
+  const { data } = await verifyPasskeyApproval(id, { challengeId: prepared.challengeId, response });
+  if (!data?.approved) throw new Error("Passkey approval was not confirmed.");
 }

@@ -88,7 +88,7 @@ export default function NewChatPage() {
      * `h-[100dvh] flex flex-col overflow-hidden` — full dynamic viewport,
      * flex column so header is locked and only the list scrolls.
      */
-    <div className="h-[100dvh] bg-background text-foreground flex flex-col overflow-hidden">
+    <div className="h-full min-h-0 bg-background text-foreground flex flex-col overflow-hidden">
 
       {/* ── STICKY HEADER + SEARCH (never scrolls) ── */}
       <div className="sticky top-0 z-20 shrink-0 bg-background">
@@ -206,6 +206,7 @@ export default function NewChatPage() {
           })
         )}
       </div>
+      <div aria-hidden="true" className="shrink-0 bg-black" style={{ height: "env(safe-area-inset-bottom, 0px)" }} />
     </div>
   );
 }
