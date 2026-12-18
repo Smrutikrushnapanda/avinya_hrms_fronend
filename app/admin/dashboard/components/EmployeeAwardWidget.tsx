@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useCallback } from "react";
+import { useVisiblePolling } from "@/hooks/useVisiblePolling";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Trophy, Clock, UserCheck, TrendingUp, ClipboardCheck } from "lucide-react";
@@ -198,18 +199,39 @@ function SkeletonCard() {
 
 interface EmployeeAwardWidgetProps {
   organizationId: string | null;
+  viewerId?: string;
 }
 
-export default function EmployeeAwardWidget({ organizationId }: EmployeeAwardWidgetProps) {
+const LEADERBOARD_TTL_MS = 4 * 60 * 60 * 1000;
+// Keep the last snapshot only in memory and scope it to the signed-in
+// viewer and organization. Navigating away/back must not refetch it.
+let leaderboardCache: {
+  key: string;
+  rows: ScoredEmployee[];
+  includesTimesheets: boolean;
+  updatedAt: number;
+} | null = null;
+
+export default function EmployeeAwardWidget({ organizationId, viewerId }: EmployeeAwardWidgetProps) {
   const [leaderboard, setLeaderboard] = useState<ScoredEmployee[]>([]);
   const [loading, setLoading] = useState(true);
   const [includesTimesheets, setIncludesTimesheets] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
-  const [month] = useState(() => new Date().getMonth() + 1);
-  const [year] = useState(() => new Date().getFullYear());
+  const currentDate = new Date();
+  const month = currentDate.getMonth() + 1;
+  const year = currentDate.getFullYear();
+  const cacheKey = organizationId && viewerId ? `${viewerId}:${organizationId}:${year}:${month}` : null;
 
   const fetchLeaderboard = useCallback(async () => {
     if (!organizationId) return;
+    if (cacheKey && leaderboardCache?.key === cacheKey &&
+        Date.now() - leaderboardCache.updatedAt < LEADERBOARD_TTL_MS) {
+      setLeaderboard(leaderboardCache.rows);
+      setIncludesTimesheets(leaderboardCache.includesTimesheets);
+      setLastUpdated(new Date(leaderboardCache.updatedAt));
+      setLoading(false);
+      return;
+    }
     try {
       // Fetch employees list to filter out admin-only users
       const [reportRes, empRes, settingsRes, timesheetRes] = await Promise.allSettled([
@@ -218,6 +240,7 @@ export default function EmployeeAwardWidget({ organizationId }: EmployeeAwardWid
         getAttendanceSettings(organizationId),
         fetchTimesheetDaysByEmployeeId(organizationId, year, month),
       ]);
+      if (reportRes.status === "rejected") throw reportRes.reason;
 
       const rawData: LeaderboardAttendanceRow[] =
         reportRes.status === "fulfilled"
@@ -233,8 +256,14 @@ export default function EmployeeAwardWidget({ organizationId }: EmployeeAwardWid
       const hasTimesheetData = Boolean(timesheetDaysByEmployeeId && timesheetDaysByEmployeeId.size > 0);
       setIncludesTimesheets(hasTimesheetData);
 
+      const applySnapshot = (rows: ScoredEmployee[]) => {
+        const updatedAt = Date.now();
+        if (cacheKey) leaderboardCache = { key: cacheKey, rows, includesTimesheets: hasTimesheetData, updatedAt };
+        setLeaderboard(rows);
+        setLastUpdated(new Date(updatedAt));
+      };
       if (!Array.isArray(rawData) || rawData.length === 0) {
-        setLeaderboard([]);
+        applySnapshot([]);
         return;
       }
 
@@ -280,20 +309,24 @@ export default function EmployeeAwardWidget({ organizationId }: EmployeeAwardWid
         .slice(0, 4)
         .map((emp, i) => ({ ...emp, rank: i + 1 }));
 
-      setLeaderboard(scored);
-      setLastUpdated(new Date());
+      applySnapshot(scored);
     } catch (err) {
       console.error("Failed to fetch employee leaderboard:", err);
     } finally {
       setLoading(false);
     }
-  }, [organizationId, year, month]);
+  }, [organizationId, year, month, cacheKey]);
 
-  useEffect(() => {
-    fetchLeaderboard();
-    const interval = setInterval(fetchLeaderboard, 5 * 60 * 1000); // refresh every 5 min
-    return () => clearInterval(interval);
-  }, [fetchLeaderboard]);
+  useVisiblePolling(fetchLeaderboard, LEADERBOARD_TTL_MS, {
+    enabled: Boolean(organizationId),
+    resetKey: cacheKey ?? `${organizationId}:${year}:${month}`,
+    getNextDelayMs: () => {
+      const remaining = cacheKey && leaderboardCache?.key === cacheKey
+        ? LEADERBOARD_TTL_MS - (Date.now() - leaderboardCache.updatedAt)
+        : 0;
+      return remaining > 0 ? remaining : LEADERBOARD_TTL_MS;
+    },
+  });
 
   const monthLabel = new Date(year, month - 1).toLocaleDateString("en-US", {
     month: "long",

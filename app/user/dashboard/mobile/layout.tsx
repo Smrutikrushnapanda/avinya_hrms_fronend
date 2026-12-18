@@ -75,6 +75,17 @@ export default function MobileLayout({ children }: { children: ReactNode }) {
   const tabs = isBasicPlan ? basicTabs : defaultTabs;
   const hasServicesCenter = !isBasicPlan;
 
+  // The installed PWA previously inherited the teal manifest color for its
+  // system navigation area. Keep browser chrome black only on mobile routes.
+  useEffect(() => {
+    const themeTags = Array.from(document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]'));
+    const originalColors = themeTags.map((tag) => tag.content);
+    themeTags.forEach((tag) => { tag.content = "#000000"; });
+    return () => {
+      themeTags.forEach((tag, index) => { tag.content = originalColors[index]; });
+    };
+  }, []);
+
   const [allowedDesktopRoutes, setAllowedDesktopRoutes] = useState<Set<string> | null>(null);
 
   useEffect(() => {
@@ -168,7 +179,7 @@ export default function MobileLayout({ children }: { children: ReactNode }) {
           }}
           transition={{ type: "spring", stiffness: 400, damping: 35 }}
           className="fixed left-0 w-full bg-card border-t border-border z-50 rounded-t-2xl shadow-2xl"
-          style={{ bottom: "64px" }}
+          style={{ bottom: "calc(64px + env(safe-area-inset-bottom, 0px))" }}
         >
           <div className="flex justify-center pt-3 pb-1">
             <div className="w-10 h-1 bg-border rounded-full" />
@@ -218,12 +229,12 @@ export default function MobileLayout({ children }: { children: ReactNode }) {
         </motion.div>
       )}
 
-      {/* Bottom tab bar — 64 px tall, fixed to viewport bottom */}
+      {/* Keep the app's tabs separate from the black system gesture inset. */}
       <div
         className="fixed bottom-0 left-0 w-full bg-card/80 backdrop-blur-md border-t border-border shadow-lg z-50"
-        style={{ height: "64px" }}
+        style={{ height: "calc(64px + env(safe-area-inset-bottom, 0px))" }}
       >
-        <div className="flex items-end h-full relative">
+        <div className="flex items-end h-16 relative">
           {tabs.map((tab, index) => {
             const isCenter = hasServicesCenter && index === 2;
             const isActive = activeTab === index;
@@ -282,10 +293,11 @@ export default function MobileLayout({ children }: { children: ReactNode }) {
             );
           })}
         </div>
+        <div aria-hidden="true" className="bg-black" style={{ height: "env(safe-area-inset-bottom, 0px)" }} />
       </div>
 
       {/* Spacer so page content isn't hidden behind the fixed tab bar */}
-      <div style={{ height: "64px" }} />
+      <div className="shrink-0" style={{ height: "calc(64px + env(safe-area-inset-bottom, 0px))" }} />
     </div>
   );
 }

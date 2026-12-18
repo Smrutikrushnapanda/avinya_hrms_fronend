@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useRef, useMemo, useCallback } from "react";
+import { useSocketRefresh } from "@/hooks/useSocketRefresh";
 import { toast } from "sonner";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -23,21 +24,19 @@ import {
   ArrowLeft,
   Coffee,
   CalendarDays,
-  Bell,
-  Download,
   Loader2,
   ShieldCheck,
 } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
+import { AttendancePasskeyRecoveryDialog } from "@/components/attendance-passkey-recovery-dialog";
 import {
   completeMandatoryPasskeySetupAndAuth,
-  recoverAndReRegisterPwaWebAuthn,
   verifyPwaWebAuthnForAttendance,
 } from "@/lib/webauthnAttendance";
 import {
   getProfile,
+  getEmployeeByUserId,
   getHolidays,
   getTodayLogs,
   logAttendance,
@@ -48,10 +47,10 @@ import {
 } from "@/app/api/api";
 import { useRouter } from "next/navigation";
 import AttendanceCalendar from "@/components/AttendanceCalendar";
-import { startOfMonth, endOfMonth, addDays } from "date-fns";
+import { startOfMonth, endOfMonth, addDays, format } from "date-fns";
 import { mapApiStatus, isOrgOffDay, generateMarkedDates, AttendanceData, AttendanceStatus } from "@/lib/calendar-utils";
 import { useTheme } from "next-themes";
-import useUnreadMessages from "./components/useUnreadMessages";
+import MobileHomeHeader from "./components/MobileHomeHeader";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -240,13 +239,14 @@ const PUNCH_CARD_STAR_POSITIONS = [
 
 export default function MobileDashboardPage() {
   const router = useRouter();
-  const unreadCount = useUnreadMessages();
   const { theme, setTheme } = useTheme();
   const isDarkTheme = theme === "dark";
 
   // ── User
   const [user, setUser] = useState({
     name: "",
+    firstName: "",
+    userName: "",
     role: "",
     avatar: "",
     email: "",
@@ -267,8 +267,6 @@ export default function MobileDashboardPage() {
   const [capturedImage, setCapturedImage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
-  const [isAppInstalled, setIsAppInstalled] = useState(false);
-  const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -291,9 +289,6 @@ export default function MobileDashboardPage() {
   const mandatoryPasskeyBusyRef = useRef(false);
   const [mandatoryPasskeyError, setMandatoryPasskeyError] = useState<string | null>(null);
   const [showRecoveryDialog, setShowRecoveryDialog] = useState(false);
-  const [showPasswordResetForm, setShowPasswordResetForm] = useState(false);
-  const [recoveryPassword, setRecoveryPassword] = useState("");
-  const [isRecoveringPasskey, setIsRecoveringPasskey] = useState(false);
   const pendingVerificationRef = useRef<{
     verificationProofToken?: string;
     fallbackProofToken?: string;
@@ -596,36 +591,6 @@ const map: Record<string, { status: AttendanceStatus; inTime?: string; outTime?:
     checkPermissionsState();
   }, [checkPermissionsState]);
 
-  // ── PWA install detection
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    setIsAppInstalled(
-      window.matchMedia("(display-mode: standalone)").matches ||
-      (window.navigator as any).standalone === true
-    );
-    const handler = (e: Event) => {
-      e.preventDefault();
-      setDeferredPrompt(e);
-    };
-    window.addEventListener("beforeinstallprompt", handler);
-    const mediaHandler = (e: MediaQueryListEvent) => setIsAppInstalled(e.matches);
-    const mq = window.matchMedia("(display-mode: standalone)");
-    mq.addEventListener("change", mediaHandler);
-    return () => {
-      window.removeEventListener("beforeinstallprompt", handler);
-      mq.removeEventListener("change", mediaHandler);
-    };
-  }, []);
-
-  const handleInstall = async () => {
-    if (deferredPrompt) {
-      deferredPrompt.prompt();
-      const result = await deferredPrompt.userChoice;
-      if (result.outcome === "accepted") setIsAppInstalled(true);
-      setDeferredPrompt(null);
-    }
-  };
-
   // ── Initial data fetch
   useEffect(() => {
     const fetchData = async () => {
@@ -636,8 +601,12 @@ const map: Record<string, { status: AttendanceStatus; inTime?: string; outTime?:
         const userId: string = data?.id ?? data?.userId ?? "";
         const displayName = [data?.firstName, data?.middleName, data?.lastName].filter(Boolean).join(" ").trim() || "User";
 
+        const designation = data?.employee?.designation?.name ?? data?.designation?.name ??
+          (typeof data?.designation === "string" ? data.designation : "");
         setUser({
           name: displayName,
+          firstName: data?.employee?.firstName || data?.firstName || "",
+          userName: data?.userName ?? "",
           role: "Employee",
           avatar: data?.avatar ?? "",
           email: data?.email ?? "",
@@ -645,12 +614,21 @@ const map: Record<string, { status: AttendanceStatus; inTime?: string; outTime?:
           phone: data?.phone ?? "",
           department: data?.department ?? "",
           employeeId: data?.employeeId ?? "",
-          designation: data?.designation ?? "",
+          designation,
           managerName: data?.managerName ?? data?.reportingManagerName ?? "",
           location: data?.location ?? data?.branchName ?? "",
           userId,
           organizationId: orgId,
         });
+
+        // The existing profile response may only contain a designation ID.
+        // Resolve the title once, without polling or delaying attendance loading.
+        if (!designation && userId && data?.employee?.designationId) {
+          void getEmployeeByUserId(userId).then((res) => {
+            const title = res.data?.designation?.name;
+            if (title) setUser((prev) => prev.userId === userId ? { ...prev, designation: title } : prev);
+          }).catch(() => { /* The header falls back to Employee. */ });
+        }
 
         if (orgId) {
           let fetchedSettings: OrgSettings = {
@@ -696,19 +674,12 @@ const map: Record<string, { status: AttendanceStatus; inTime?: string; outTime?:
             }
           }
 
-          if (userId) {
-            await fetchTodayLogs(orgId, userId);
-          }
-
           try {
             const hRes = await getHolidays({ organizationId: orgId });
             const hData = hRes.data;
             setHolidays(hData?.holidays ?? (Array.isArray(hData) ? hData : []));
           } catch {}
 
-          if (userId) {
-            await fetchMonthlyCalendar(orgId, userId, startOfMonth(new Date()));
-          }
         }
       } catch (err) {
         console.error("Error fetching dashboard data:", err);
@@ -725,11 +696,11 @@ const map: Record<string, { status: AttendanceStatus; inTime?: string; outTime?:
     }
   }, [currentMonth, user.organizationId, user.userId, fetchMonthlyCalendar]);
 
-  useEffect(() => {
-    if (!user.organizationId || !user.userId) return;
-    const interval = setInterval(() => fetchTodayLogs(user.organizationId, user.userId), 60000);
-    return () => clearInterval(interval);
-  }, [user.organizationId, user.userId, fetchTodayLogs]);
+  useSocketRefresh("attendance:own-changed", () => fetchTodayLogs(user.organizationId, user.userId), {
+    enabled: Boolean(user.organizationId && user.userId),
+    organizationId: user.organizationId,
+    resetKey: `${user.organizationId}:${user.userId}:${format(clockTime, "yyyy-MM-dd")}`,
+  });
 
   const holidayStatusByDate = useMemo(() => {
     const map: Record<string, { status: AttendanceStatus; holidayName?: string; isOptional?: boolean }> = {};
@@ -1049,9 +1020,8 @@ const map: Record<string, { status: AttendanceStatus; inTime?: string; outTime?:
       }
 
       if (result.canRecoverCredential) {
-        setShowPasswordResetForm(false);
-        setRecoveryPassword("");
         setShowRecoveryDialog(true);
+        return;
       }
 
       if (result.status === "cancelled") {
@@ -1113,45 +1083,6 @@ const map: Record<string, { status: AttendanceStatus; inTime?: string; outTime?:
     toast.info("Attendance cancelled. Passkey setup is required to punch.");
   };
 
-  const handleRecoverPasskey = async () => {
-    if (isRecoveringPasskey || !recoveryPassword.trim()) return;
-    setIsRecoveringPasskey(true);
-    try {
-      const action: "check-in" | "check-out" = isCheckedIn ? "check-out" : "check-in";
-      const result = await recoverAndReRegisterPwaWebAuthn({
-        currentPassword: recoveryPassword,
-        action,
-      });
-
-      if (result.status === "verified") {
-        pendingVerificationRef.current = {
-          verificationProofToken: result.verificationProofToken,
-        };
-        setShowRecoveryDialog(false);
-        setRecoveryPassword("");
-        setShowPasswordResetForm(false);
-        toast.success("Passkey re-registered and verified!");
-        setOpen(true);
-        return;
-      }
-
-      if (result.credentialRegisteredNeedsAuth) {
-        setShowRecoveryDialog(false);
-        setRecoveryPassword("");
-        setShowPasswordResetForm(false);
-        toast.info(
-          result.message ||
-            "New passkey registered! Tap Punch to complete verification."
-        );
-        return;
-      }
-
-      toast.error(result.message || "Passkey recovery failed. Please try again.");
-    } finally {
-      setIsRecoveringPasskey(false);
-    }
-  };
-
   // ── Derived values
   const dateDisplay = clockTime.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" });
   const shortDateDisplay = clockTime.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }).replace(/ /g, "-");
@@ -1184,76 +1115,7 @@ const map: Record<string, { status: AttendanceStatus; inTime?: string; outTime?:
   return (
     <div className="min-h-screen bg-[#F8FAFC] dark:bg-zinc-950 flex flex-col pb-24 text-foreground font-sans">
       
-      {/* ── Header ── */}
-      <div className="bg-white dark:bg-zinc-900 border-b border-gray-100 dark:border-zinc-800 px-5 pt-3 pb-5 flex justify-between items-center sticky top-0 z-30 relative overflow-hidden">
-        {/* Animated bg circles */}
-        <div className="absolute inset-0 pointer-events-none overflow-hidden">
-          <div className="absolute w-[240px] h-[240px] rounded-full bg-blue-400/15 dark:bg-blue-500/20 -top-[110px] -right-[40px]" />
-          <div className="absolute w-[170px] h-[170px] rounded-full bg-blue-500/15 dark:bg-blue-400/20 -bottom-[60px] -left-[10px]" />
-          <div className="absolute h-[120px] left-[-20px] right-[-20px] -bottom-[60px] bg-blue-400/10 dark:bg-blue-500/15 rounded-t-full -rotate-[2deg]" />
-          {[
-            { s: 8, l: "10%", t: 14, d: "5.2s", k: "particle-1" },
-            { s: 12, l: "28%", t: 52, d: "6.4s", k: "particle-2" },
-            { s: 6, l: "46%", t: 18, d: "5.6s", k: "particle-3" },
-            { s: 10, l: "64%", t: 34, d: "7.0s", k: "particle-4" },
-            { s: 14, l: "82%", t: 10, d: "7.6s", k: "particle-5" },
-            { s: 7, l: "20%", t: 88, d: "6.2s", k: "particle-6" },
-            { s: 11, l: "58%", t: 86, d: "6.8s", k: "particle-1" },
-            { s: 9, l: "74%", t: 92, d: "5.9s", k: "particle-4" },
-          ].map((p, i) => (
-            <div
-              key={i}
-              className="absolute rounded-full bg-blue-400/50 dark:bg-white/35"
-              style={{
-                width: p.s,
-                height: p.s,
-                left: p.l,
-                top: p.t,
-                animation: `${p.k} ${p.d} ease-in-out infinite`,
-                animationDelay: `${["0s", "0.6s", "1.2s", "0.3s", "0.9s", "1.5s", "0.4s", "1.1s"][i]}`,
-              }}
-            />
-          ))}
-        </div>
-        <div 
-          className="flex items-center gap-3 cursor-pointer" 
-          onClick={() => setIsSidebarOpen(true)}
-        >
-          <Avatar className="w-12 h-12 border border-gray-200 dark:border-zinc-700">
-            <AvatarImage src={user.avatar} alt={user.name} />
-            <AvatarFallback>{user.name?.[0] || "U"}</AvatarFallback>
-          </Avatar>
-          <div>
-            <p className="text-[11px] text-gray-500 dark:text-zinc-400 font-medium">{greeting},</p>
-            <h2 className="text-base font-bold leading-tight">{user.name}</h2>
-            <p className="text-[11px] text-gray-500 dark:text-zinc-400">{user.role}</p>
-          </div>
-        </div>
-        
-        {/* Notification bell + PWA install */}
-        <div className="flex items-center gap-3">
-          {!isAppInstalled && (
-            <button
-              onClick={handleInstall}
-              className="p-2 bg-blue-600 hover:bg-blue-700 rounded-full text-white transition active:scale-95"
-              title="Install App"
-            >
-              <Download className="w-4 h-4" />
-            </button>
-          )}
-          <button
-            onClick={() => router.push("/user/dashboard/mobile/notifications")}
-            className="relative p-2 bg-gray-100 dark:bg-zinc-800 rounded-full active:scale-95 transition-transform"
-            aria-label="Notifications"
-          >
-            <Bell className="w-5 h-5 text-gray-700 dark:text-zinc-300" />
-            {unreadCount > 0 && (
-              <span className="absolute top-1 right-1 w-2.5 h-2.5 bg-blue-600 rounded-full border-2 border-white dark:border-zinc-900" />
-            )}
-          </button>
-        </div>
-      </div>
-
+      <MobileHomeHeader user={user} onOpenSidebar={() => setIsSidebarOpen(true)}>
       {/* ── Permissions Warning Banner ── */}
       {(needLocationPerm || needCameraPerm) && (
         <div className="mx-4 mt-4 p-4 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 rounded-2xl flex flex-col gap-3 shadow-sm">
@@ -1278,9 +1140,9 @@ const map: Record<string, { status: AttendanceStatus; inTime?: string; outTime?:
       )}
 
       {/* ── Punch Card ── */}
-      <div className="px-4 mt-4">
+      <div className="px-4 mt-3">
         <div
-          className="relative rounded-3xl p-5 text-white shadow-lg shadow-blue-900/20 overflow-hidden"
+          className="relative rounded-[24px] p-5 text-white shadow-lg shadow-blue-900/20 overflow-hidden"
           style={{ background: punchCardTheme.gradient }}
         >
           {/* Contrast scrim so white text stays legible on bright gradients */}
@@ -1300,26 +1162,26 @@ const map: Record<string, { status: AttendanceStatus; inTime?: string; outTime?:
               />
             ))}
 
-          <div className="relative z-10 flex flex-col justify-between min-h-[140px]">
-            <div>
-              <p className="text-[11px] font-medium text-blue-100/80 tracking-wide">
+          <div className="relative z-10 flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0 flex-1 basis-[150px]">
+              <p className="text-[11px] font-semibold uppercase text-white/85 tracking-wide">
                 {clockTime.toLocaleDateString("en-US", { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' })}
               </p>
-              <h1 className="text-[32px] font-bold tracking-tight mt-0.5">{clockDisplayNoSeconds}</h1>
-              <div className="flex items-center gap-1.5 mt-1 text-blue-100 text-sm">
+              <h1 className="text-[clamp(1.5rem,7vw,1.875rem)] leading-tight whitespace-nowrap font-extrabold tracking-tight mt-1">{clockDisplayNoSeconds}</h1>
+              <div className="flex items-center gap-1.5 mt-1 text-white/85 text-xs font-medium">
                 <span>👋</span>
-                <span>{greeting} {user.name.split(" ")[0]}</span>
+                <span>{greeting} {user.firstName || user.name.split(" ")[0]}</span>
               </div>
             </div>
 
-            <div className="flex justify-end mt-2">
+            <div className="ml-auto shrink-0">
               <Button
                 onClick={handlePunchClick}
                 disabled={isPunchDisabled || isPunchVerifying}
-                className="bg-white bg-none hover:bg-gray-50 rounded-xl px-5 py-2.5 h-auto font-bold text-xs shadow-sm flex items-center gap-2 transition-transform active:scale-95"
+                className="bg-white bg-none hover:bg-gray-50 rounded-[18px] px-4 py-3.5 h-auto font-bold text-xs shadow-md flex items-center gap-2 transition-transform active:scale-95"
                 style={{ color: punchCardTheme.accentColor }}
               >
-                <Fingerprint className="w-4 h-4" />
+                <Fingerprint className="size-5" />
                 {isPunchVerifying
                   ? "Verifying..."
                   : isCheckedIn
@@ -1330,6 +1192,8 @@ const map: Record<string, { status: AttendanceStatus; inTime?: string; outTime?:
           </div>
         </div>
       </div>
+
+      </MobileHomeHeader>
 
       {/* ── Mandatory One-Time Passkey Setup Dialog ── */}
       <Dialog
@@ -1395,91 +1259,19 @@ const map: Record<string, { status: AttendanceStatus; inTime?: string; outTime?:
       </Dialog>
 
       {/* ── Controlled Passkey Retry & Recovery Prompt ── */}
-      <Dialog
+      <AttendancePasskeyRecoveryDialog
         open={showRecoveryDialog}
-        onOpenChange={(v) => {
-          setShowRecoveryDialog(v);
-          if (!v) {
-            setShowPasswordResetForm(false);
-            setRecoveryPassword("");
-          }
+        onOpenChange={setShowRecoveryDialog}
+        accountName={user.name}
+        loginId={user.userName}
+        action={isCheckedIn ? "check-out" : "check-in"}
+        onRetry={() => void handlePunchClick()}
+        onVerified={(proof) => {
+          pendingVerificationRef.current = { verificationProofToken: proof };
+          setOpen(true);
         }}
-      >
-        <DialogContent className="max-w-sm rounded-2xl">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-base">
-              <Fingerprint className="w-5 h-5 text-blue-600" />
-              Passkey Verification Required
-            </DialogTitle>
-          </DialogHeader>
-          <p className="text-sm text-muted-foreground leading-relaxed">
-            {showPasswordResetForm
-              ? "Confirm your account password to set up a passkey on this device. Other registered passkeys will remain available."
-              : "Device verification did not complete. If your phone says no matching passkeys are saved, set up a passkey on this device. Otherwise, retry verification or cancel."}
-          </p>
-
-          {!showPasswordResetForm ? (
-            <div className="flex flex-col gap-2 mt-2">
-              <Button
-                onClick={() => {
-                  setShowRecoveryDialog(false);
-                  void handlePunchClick();
-                }}
-                className="w-full rounded-xl"
-              >
-                Retry Passkey Verification
-              </Button>
-              <Button
-                variant="outline"
-                onClick={() => setShowPasswordResetForm(true)}
-                className="w-full rounded-xl"
-              >
-                Set Up Passkey on This Device
-              </Button>
-              <Button
-                variant="ghost"
-                onClick={() => setShowRecoveryDialog(false)}
-                className="w-full rounded-xl"
-              >
-                Cancel
-              </Button>
-            </div>
-          ) : (
-            <div className="flex flex-col gap-3 mt-2">
-              <Input
-                type="password"
-                placeholder="Enter your account password"
-                value={recoveryPassword}
-                onChange={(e) => setRecoveryPassword(e.target.value)}
-                disabled={isRecoveringPasskey}
-                className="rounded-xl"
-              />
-              <div className="flex flex-col gap-2">
-                <Button
-                  onClick={handleRecoverPasskey}
-                  disabled={isRecoveringPasskey || !recoveryPassword.trim()}
-                  className="w-full rounded-xl"
-                >
-                  {isRecoveringPasskey
-                    ? "Recovering..."
-                    : "Verify Password & Set Up Passkey"}
-                </Button>
-                <Button
-                  variant="ghost"
-                  onClick={() => {
-                    setShowPasswordResetForm(false);
-                    setRecoveryPassword("");
-                  }}
-                  disabled={isRecoveringPasskey}
-                  className="w-full rounded-xl"
-                >
-                  Back
-                </Button>
-              </div>
-            </div>
-          )}
-        </DialogContent>
-      </Dialog>
+        onRegistered={() => toast.info("Passkey saved. Tap Punch again to verify and open the camera.")}
+      />
 
       {/* ── Punch Dialog - FIXED FOR CAMERA DISPLAY ── */}
       <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) { setCapturedImage(null); locationRequestedForDialog.current = false; pendingVerificationRef.current = null; } }}>

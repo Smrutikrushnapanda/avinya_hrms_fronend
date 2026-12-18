@@ -7,8 +7,6 @@ import {
   XCircle,
   Clock,
   Timer,
-  Sun,
-  Gift,
   ChevronLeft,
   ChevronRight,
   CalendarDays,
@@ -17,14 +15,13 @@ import {
   LogIn,
   LogOut,
   Loader2,
-  HourglassIcon,
-  Wifi,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/ui/data-table";
 import { Progress } from "@/components/ui/progress";
 import { getProfile, getMonthlyAttendance, getAttendanceSettings } from "@/app/api/api";
+import { AttendanceStatusBadge, getAttendanceStatusPresentation } from "@/components/attendance-status-badge";
 
 // ─── TYPES ────────────────────────────────────────────────────────────────────
 
@@ -32,8 +29,10 @@ type AttendanceRecord = {
   date: string;
   day: string;
   status: string;
+  displayStatus: string;
   completionStatus?: string | null;
   punctualityStatus?: string | null;
+  tripType?: string | null;
   inTime: string;
   outTime: string;
   hours: string;
@@ -144,49 +143,8 @@ function normalizeStatus(status: string): string {
   return s;
 }
 
-// ─── STATUS CONFIG ────────────────────────────────────────────────────────────
-
-const statusConfig: Record<string, { label: string; icon: React.ElementType; className: string }> = {
-  present: { label: "Present",  icon: CheckCircle2,   className: "bg-gradient-to-r from-emerald-100 to-green-50 text-emerald-700 border-emerald-200" },
-  absent:  { label: "Absent",   icon: XCircle,        className: "bg-gradient-to-r from-red-100 to-rose-50 text-red-700 border-red-200" },
-  late:    { label: "Late",     icon: Timer,           className: "bg-gradient-to-r from-orange-100 to-amber-50 text-orange-700 border-orange-200" },
-  halfday: { label: "Half Day", icon: Clock,           className: "bg-gradient-to-r from-purple-100 to-violet-50 text-purple-700 border-purple-200" },
-  holiday: { label: "Holiday",  icon: Gift,            className: "bg-gradient-to-r from-pink-100 to-rose-50 text-pink-700 border-pink-200" },
-  weekend: { label: "Weekend",  icon: Sun,             className: "bg-gradient-to-r from-sky-100 to-blue-50 text-sky-700 border-sky-200" },
-  leave:   { label: "On Leave", icon: HourglassIcon,   className: "bg-gradient-to-r from-blue-100 to-indigo-50 text-blue-700 border-blue-200" },
-  wfh:     { label: "WFH",      icon: Wifi,            className: "bg-gradient-to-r from-cyan-100 to-teal-50 text-cyan-700 border-cyan-200" },
-  "present-complete": { label: "Present — Complete",  icon: CheckCircle2, className: "bg-gradient-to-r from-emerald-100 to-green-50 text-emerald-700 border-emerald-200" },
-  "present-not-complete": { label: "Present — Not Complete", icon: Timer, className: "bg-gradient-to-r from-amber-100 to-yellow-50 text-amber-700 border-amber-200" },
-  "present-incomplete-hours": { label: "Present — Incomplete Hours", icon: Timer, className: "bg-gradient-to-r from-amber-100 to-yellow-50 text-amber-700 border-amber-200" },
-  "present-complete-late": { label: "Present — Complete, Late", icon: Timer, className: "bg-gradient-to-r from-orange-100 to-amber-50 text-orange-700 border-orange-200" },
-  "present-not-complete-late": { label: "Present — Not Complete, Late", icon: Timer, className: "bg-gradient-to-r from-orange-100 to-amber-50 text-orange-700 border-orange-200" },
-  "present-incomplete-hours-late": { label: "Present — Incomplete Hours, Late", icon: Timer, className: "bg-gradient-to-r from-orange-100 to-amber-50 text-orange-700 border-orange-200" },
-  "present-late": { label: "Present — Late", icon: Timer, className: "bg-gradient-to-r from-orange-100 to-amber-50 text-orange-700 border-orange-200" },
-};
-
-function resolveCompoundStatusKey(
-  status: string,
-  completionStatus?: string | null,
-  punctualityStatus?: string | null
-): string {
-  if (status === "present" && completionStatus) {
-    const parts = [`present-${completionStatus}`];
-    if (punctualityStatus === "late") parts.push("late");
-    return parts.join("-");
-  }
-  if (status === "present" && punctualityStatus === "late") {
-    return "present-late";
-  }
-  return status;
-}
-
-function getStatusConfig(status: string) {
-  return statusConfig[status] ?? {
-    label: status || "Unknown",
-    icon: Clock,
-    className: "bg-gradient-to-r from-gray-100 to-gray-50 text-gray-700 border-gray-200",
-  };
-}
+const getRowStatusLabel = (record: AttendanceRecord) =>
+  getAttendanceStatusPresentation({ ...record, status: record.displayStatus }).label;
 
 // ─── COLUMNS ─────────────────────────────────────────────────────────────────
 
@@ -210,19 +168,10 @@ const columns: ColumnDef<AttendanceRecord>[] = [
     ),
   },
   {
-    accessorKey: "status",
+    id: "status",
+    accessorFn: getRowStatusLabel,
     header: "Status",
-    cell: ({ row }) => {
-      const compoundKey = resolveCompoundStatusKey(row.original.status, row.original.completionStatus, row.original.punctualityStatus);
-      const cfg = getStatusConfig(compoundKey);
-      const Icon = cfg.icon;
-      return (
-        <span className={`inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full border ${cfg.className}`}>
-          <Icon className="w-3.5 h-3.5" />
-          {cfg.label}
-        </span>
-      );
-    },
+    cell: ({ row }) => <AttendanceStatusBadge {...row.original} status={row.original.displayStatus} />,
   },
   {
     accessorKey: "inTime",
@@ -339,8 +288,10 @@ export default function EmployeeAttendancePage() {
           date,
           day,
           status,
+          displayStatus: record.displayStatus ?? record.status ?? "",
           completionStatus: record.completionStatus ?? null,
           punctualityStatus: record.punctualityStatus ?? null,
+          tripType: record.tripType ?? null,
           inTime: record.inTime ?? "--",
           outTime: record.outTime ?? "--",
           hours,
@@ -358,12 +309,13 @@ export default function EmployeeAttendancePage() {
   const summary = useMemo(() => {
     const present  = attendanceRecords.filter((r) => r.status === "present").length;
     const absent   = attendanceRecords.filter((r) => r.status === "absent").length;
-    const late     = attendanceRecords.filter((r) => r.status === "late").length;
+    const late     = attendanceRecords.filter((r) => r.status === "late" || r.punctualityStatus === "late").length;
     const halfday  = attendanceRecords.filter((r) => r.status === "halfday").length;
     const workingDays = attendanceRecords.filter(
       (r) => !["weekend", "holiday"].includes(r.status)
     ).length;
-    const workedDays = present + late + halfday;
+    // A late arrival can also be a present day; count each worked date once.
+    const workedDays = attendanceRecords.filter((r) => ["present", "late", "halfday"].includes(r.status)).length;
     const attendanceRate =
       workingDays > 0 ? parseFloat(((workedDays / workingDays) * 100).toFixed(1)) : 0;
     const totalMinutes = rawRecords.reduce((sum, r) => sum + (r.workingMinutes ?? 0), 0);
@@ -464,7 +416,7 @@ export default function EmployeeAttendancePage() {
       (r) =>
         r.date.toLowerCase().includes(q) ||
         r.day.toLowerCase().includes(q) ||
-        getStatusConfig(r.status).label.toLowerCase().includes(q) ||
+        getRowStatusLabel(r).toLowerCase().includes(q) ||
         r.inTime.toLowerCase().includes(q) ||
         r.outTime.toLowerCase().includes(q)
     );

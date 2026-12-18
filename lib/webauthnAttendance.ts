@@ -124,10 +124,12 @@ function validateWebAuthnRpIdForCurrentHost(rpId?: string): string | null {
   return null;
 }
 
-export async function registerPwaWebAuthnCredential(prefetchedRegistration?: {
+export type PreparedPasskeyRegistration = {
   challengeId: string;
   options: Parameters<typeof startRegistration>[0]["optionsJSON"];
-}): Promise<{
+};
+
+export async function registerPwaWebAuthnCredential(prefetchedRegistration?: PreparedPasskeyRegistration): Promise<{
   ok: boolean;
   credential?: {
     id: string;
@@ -138,7 +140,11 @@ export async function registerPwaWebAuthnCredential(prefetchedRegistration?: {
   cancelled?: boolean;
   message?: string;
 }> {
-  const caps = await checkWebAuthnCapabilities();
+  // A prepared ceremony can start directly from the user's explicit Create
+  // Passkey click, without a network request or capability await first.
+  const caps = prefetchedRegistration
+    ? { secureContext: typeof window !== "undefined" && window.isSecureContext, supported: browserSupportsWebAuthn(), platformAvailable: true }
+    : await checkWebAuthnCapabilities();
   if (!caps.secureContext) {
     return {
       ok: false,
@@ -456,9 +462,10 @@ export async function verifyPwaWebAuthnForAttendance(params: {
 }
 
 export async function completeMandatoryPasskeySetupAndAuth(
-  action: "check-in" | "check-out"
+  action: "check-in" | "check-out",
+  registration?: PreparedPasskeyRegistration,
 ): Promise<WebAuthnPunchResult> {
-  const regResult = await registerPwaWebAuthnCredential();
+  const regResult = await registerPwaWebAuthnCredential(registration);
   if (!regResult.ok) {
     return {
       status: regResult.cancelled ? "cancelled" : "failed",
@@ -482,55 +489,34 @@ export async function completeMandatoryPasskeySetupAndAuth(
   };
 }
 
-export async function recoverAndReRegisterPwaWebAuthn(params: {
-  currentPassword: string;
-  action: "check-in" | "check-out";
-}): Promise<WebAuthnPunchResult> {
+export async function preparePwaPasskeyRecovery(currentPassword: string): Promise<{
+  registration?: PreparedPasskeyRegistration;
+  message?: string;
+}> {
   try {
     const recoverRes = await recoverWebAuthnCredentials({
-      currentPassword: params.currentPassword,
+      currentPassword: currentPassword.trim(),
       reason: "CREDENTIAL_UNAVAILABLE_ON_DEVICE",
     });
     const { challengeId, options } = recoverRes.data || {};
-    if (!challengeId || !options) {
+    if (!recoverRes.data?.recovered || !challengeId || !options) {
       return {
-        status: "failed",
         message: "Unable to initiate passkey re-registration.",
       };
     }
-
-    const regResult = await registerPwaWebAuthnCredential({
-      challengeId,
-      options,
-    });
-    if (!regResult.ok) {
-      return {
-        status: regResult.cancelled ? "cancelled" : "failed",
-        message:
-          regResult.message ||
-          "Passkey re-registration was cancelled or failed.",
-      };
-    }
-
-    const freshAuthResult = await performWebAuthnAuthentication(params.action);
-    if (freshAuthResult.status === "verified") {
-      return freshAuthResult;
-    }
-    return {
-      ...freshAuthResult,
-      credentialRegisteredNeedsAuth: true,
-      canRecoverCredential: false,
-      message:
-        "New passkey registered! Tap Punch to complete device verification and open the camera.",
-    };
+    const rpError = validateWebAuthnRpIdForCurrentHost(options.rp?.id);
+    if (rpError) return { message: rpError };
+    return { registration: { challengeId, options } };
   } catch (err: unknown) {
     const apiErr = err as { response?: { data?: { message?: string } }; message?: string };
+    const serverMessage = apiErr?.response?.data?.message;
     return {
-      status: "failed",
       message:
-        apiErr?.response?.data?.message ||
+        serverMessage === "Incorrect account password"
+          ? "Incorrect Avinya HRMS login password. Enter the password you use to sign in to HRMS."
+          : serverMessage ||
         apiErr?.message ||
-        "Unable to verify account password for recovery.",
+        "Unable to verify your Avinya HRMS login password. Please try again.",
     };
   }
 }

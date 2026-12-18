@@ -3,7 +3,10 @@
 export const dynamic = "force-dynamic";
 
 import { getFullName } from "@/lib/utils";
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState, useMemo, useRef } from "react";
+import { useVisiblePolling } from "@/hooks/useVisiblePolling";
+import { useSocketRefresh } from "@/hooks/useSocketRefresh";
+import { orgToday } from "@/utils/timezone";
 import Link from "next/link";
 import api, {
   getDashboardSummary,
@@ -360,6 +363,7 @@ const [holidays, setHolidays] = useState<any[]>([]);
   const [latestPosts, setLatestPosts] = useState<any[]>([]);
   const [organizationId, setOrganizationId] = useState<string | null>(null);
   const [liveBreakData, setLiveBreakData] = useState<any>(null);
+  const [breakClock, setBreakClock] = useState(() => Date.now());
   const basicAllowedWidgetIds = useMemo(
     () =>
       new Set([
@@ -374,11 +378,8 @@ const [holidays, setHolidays] = useState<any[]>([]);
   const isWidgetVisibleForPlan = (widgetId: string) =>
     !isBasicPlan || basicAllowedWidgetIds.has(widgetId);
 
-  useEffect(() => {
-    loadDashboardData();
-    const interval = setInterval(loadDashboardData, 5 * 60 * 1000);
-    return () => clearInterval(interval);
-  }, []);
+  const dashboardLoaded = useRef(false);
+  useVisiblePolling(() => loadDashboardData(), 5 * 60 * 1000);
 
   useEffect(() => {
     if (!isBasicPlan) {
@@ -394,26 +395,34 @@ const [holidays, setHolidays] = useState<any[]>([]);
     );
   }, [basicAllowedWidgetIds, isBasicPlan]);
 
+  const liveBreakEnabled = Boolean(organizationId) && widgets.some(widget => widget.id === "attendance-today" && widget.isEnabled);
   useEffect(() => {
-    if (!organizationId) return;
-    const refreshLiveBreak = async () => {
-      try {
-        const res = await getLiveBreakOverview(organizationId);
-        setLiveBreakData(res.data);
-      } catch {
-        // keep previous live break state on transient failures
-      }
+    if (!liveBreakEnabled) return;
+    const updateClock = () => { if (!document.hidden) setBreakClock(Date.now()); };
+    const timer = setInterval(updateClock, 30_000);
+    document.addEventListener("visibilitychange", updateClock);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", updateClock);
     };
-    refreshLiveBreak();
-    const interval = setInterval(refreshLiveBreak, 20 * 1000);
-    return () => clearInterval(interval);
-  }, [organizationId]);
+  }, [liveBreakEnabled]);
+  const breakBusinessDate = orgToday(currentUser?.organizationTimezone);
+  useSocketRefresh("attendance:changed", async (isCurrent) => {
+    if (!organizationId) return;
+    try {
+      const res = await getLiveBreakOverview(organizationId);
+      if (isCurrent()) setLiveBreakData(res.data);
+    } catch {
+      // keep previous live break state on transient failures
+    }
+  }, { enabled: liveBreakEnabled, organizationId, resetKey: `${organizationId}:${breakBusinessDate}` });
 
   const loadDashboardData = async () => {
-    setLoading(true);
+    if (!dashboardLoaded.current) setLoading(true);
     try {
       const profileRes = await getProfile();
-      const orgId = profileRes?.data?.organizationId || "4750a13d-c530-4583-aa8b-36733d06ec22";
+      const orgId = profileRes?.data?.organizationId;
+      if (!orgId) throw new Error("No authenticated organization");
       setOrganizationId(orgId);
 
       const formattedDate = format(new Date(), "yyyy-MM-dd");
@@ -424,11 +433,10 @@ const [holidays, setHolidays] = useState<any[]>([]);
         getNotices(),
         getPolls(),
         api.get("/attendance/daily-stats", { params: { organizationId: orgId, date: formattedDate } }),
-        getLiveBreakOverview(orgId),
 getHolidays({ organizationId: orgId }),
         getLatestPosts({ limit: 5 }),
       ]);
-      const [dashboardRes, activitiesRes, anomaliesRes, noticesRes, pollsRes, dailyStatsRes, liveBreakRes, holidaysRes, postsRes] = results;
+      const [dashboardRes, activitiesRes, anomaliesRes, noticesRes, pollsRes, dailyStatsRes, holidaysRes, postsRes] = results;
 
       setDashboardData(dashboardRes.status === 'fulfilled' && dashboardRes.value.data.success ? dashboardRes.value.data.data : null);
       setActivities(activitiesRes.status === 'fulfilled' ? activitiesRes.value.data?.data || [] : []);
@@ -436,7 +444,6 @@ getHolidays({ organizationId: orgId }),
       setNotices(noticesRes.status === 'fulfilled' ? noticesRes.value.data || [] : []);
       setPolls(pollsRes.status === 'fulfilled' ? pollsRes.value.data || [] : []);
       setDailyStats(dailyStatsRes.status === 'fulfilled' ? dailyStatsRes.value.data : null);
-      setLiveBreakData(liveBreakRes.status === 'fulfilled' ? liveBreakRes.value.data : null);
       setCurrentUser(profileRes?.data || null);
 // Handle holidays data
       if (holidaysRes.status === 'fulfilled') {
@@ -453,8 +460,9 @@ getHolidays({ organizationId: orgId }),
         setLatestPosts(postsRes.value.data || []);
       }
     } catch (error) {
-      setDashboardData(null);
+      if (!dashboardLoaded.current) setDashboardData(null);
     } finally {
+      dashboardLoaded.current = true;
       setLoading(false);
     }
   };
@@ -608,7 +616,12 @@ getHolidays({ organizationId: orgId }),
         {isWidgetVisibleForPlan('attendance-today') && isWidgetEnabled('attendance-today') && (
           <AttendanceChart
             attendanceChartData={attendanceChartData}
-            breakEmployees={liveBreakData?.employees || []}
+            breakEmployees={(liveBreakData?.employees || []).map((employee: any) => ({
+              ...employee,
+              breakMinutes: Number.isFinite(Date.parse(employee.activeBreakSince))
+                ? Math.max(0, Math.floor((breakClock - Date.parse(employee.activeBreakSince)) / 60_000))
+                : employee.breakMinutes,
+            }))}
           />
         )}
         {isWidgetVisibleForPlan('department-breakdown') && isWidgetEnabled('department-breakdown') && <DepartmentChart departmentData={departmentData} />}
@@ -617,7 +630,7 @@ getHolidays({ organizationId: orgId }),
         {isWidgetVisibleForPlan('company-notices') && isWidgetEnabled('company-notices') && <NoticeWidget notices={notices} />}
         {isWidgetVisibleForPlan('birthday-tracker') && isWidgetEnabled('birthday-tracker') && <BirthdayWidget upcomingBirthdays={upcomingBirthdays} />}
         {isWidgetVisibleForPlan('holiday-tracker') && isWidgetEnabled('holiday-tracker') && <HolidayWidget holidays={holidays} />}
-        {!isBasicPlan && <EmployeeAwardWidget organizationId={organizationId} />}
+        {!isBasicPlan && <EmployeeAwardWidget organizationId={organizationId} viewerId={currentUser?.userId || currentUser?.id} />}
         {isWidgetVisibleForPlan('attendance-anomalies') && isWidgetEnabled('attendance-anomalies') && <AttendanceAnomaliesWidget anomalies={anomalies} />}
       </div>
 

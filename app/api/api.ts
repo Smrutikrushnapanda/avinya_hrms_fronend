@@ -63,8 +63,24 @@ api.interceptors.response.use(
   (error) => {
     const requestUrl = error.config?.url || "";
     const isAuthRoute = requestUrl.includes("/auth/login");
+    const message = error.response?.data?.message;
+    // Older deployments returned 401 for a bad recovery password or an
+    // invalid passkey assertion. Those are not necessarily expired JWTs.
+    const isLegacyPasskeyRejection = typeof message === "string" && (
+      (requestUrl.endsWith("/attendance/verification/webauthn/recover") && message === "Incorrect account password") ||
+      (requestUrl.endsWith("/attendance/verification/webauthn/authentication/verify") && (
+        message.startsWith("WebAuthn verification failed:") ||
+        message === "Registered WebAuthn credential not found for this domain or has been revoked" ||
+        message === "WebAuthn user verification did not succeed" ||
+        message === "WebAuthn replay detected (authenticator counter did not advance)"
+      )) ||
+      (requestUrl.endsWith("/attendance/verification/webauthn/register/verify") && (
+        message === "WebAuthn registration was not verified" ||
+        message === "Device user verification (biometric or screen lock) is required"
+      ))
+    );
 
-    if (error.response?.status === 401 && typeof window !== "undefined" && !isAuthRoute) {
+    if (error.response?.status === 401 && typeof window !== "undefined" && !isAuthRoute && !isLegacyPasskeyRejection) {
       if (!isRedirectingToLogin) {
         isRedirectingToLogin = true;
         clearAuthData();

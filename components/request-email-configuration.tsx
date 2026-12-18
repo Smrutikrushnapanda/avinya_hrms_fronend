@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useVisiblePolling } from "@/hooks/useVisiblePolling";
 import { isAxiosError } from "axios";
 import {
   CheckCircle2,
@@ -297,11 +298,11 @@ export function RequestEmailConfiguration({
     const request = ++requestRef.current;
     if (!silent) setLoading(true);
     const [configuration, delivery] = await Promise.allSettled([
-      getRequestEmailConfiguration(kind),
+      silent ? Promise.resolve(null) : getRequestEmailConfiguration(kind),
       getRequestEmailDeliveries(kind),
     ]);
     if (request !== requestRef.current) return;
-    if (configuration.status === "fulfilled") {
+    if (configuration.status === "fulfilled" && configuration.value) {
       const savedTemplates = configuration.value.data.templates;
       setTemplates(savedTemplates);
       setPlaceholders(configuration.value.data.placeholders);
@@ -318,7 +319,7 @@ export function RequestEmailConfiguration({
           ?? savedTemplates[0];
         openTemplate(selected ?? null);
       }
-    } else {
+    } else if (configuration.status === "rejected") {
       setError(
         errorMessage(
           configuration.reason,
@@ -348,13 +349,11 @@ export function RequestEmailConfiguration({
   const hasInFlightDeliveries = deliveries.some(
     (d) => d.status === "pending" || d.status === "sending",
   );
-  useEffect(() => {
-    if (!hasInFlightDeliveries || loading || saving) return;
-    const timer = setInterval(() => {
-      void load("poll");
-    }, 4000);
-    return () => clearInterval(timer);
-  }, [hasInFlightDeliveries, load, loading, saving]);
+  useVisiblePolling(() => load("poll"), 4000, {
+    enabled: hasInFlightDeliveries && !loading && !saving,
+    immediate: false,
+    resetKey: kind,
+  });
 
   const parsedRecipients = useMemo(
     () => parseRecipientList(form.recipients),

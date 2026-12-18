@@ -11,4 +11,8 @@ export const getSocketUrl = () =>
 export const createMessageSocket = (token: string): Socket =>
   io(getSocketUrl(), {
     auth: { token },
+    // Prefer a persistent WebSocket; retain HTTP polling only for networks
+    // that cannot establish the WebSocket connection.
+    transports: ["websocket", "polling"],
+    tryAllTransports: true,
   });

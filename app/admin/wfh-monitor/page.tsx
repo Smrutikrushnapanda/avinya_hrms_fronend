@@ -2,6 +2,9 @@
 
 import { useEmployeeSearchFilters } from "@/components/employee-search-filters";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useSocketRefresh } from "@/hooks/useSocketRefresh";
+import { useOrganizationTimezone } from "@/hooks/useOrganizationTimezone";
+import { orgToday } from "@/utils/timezone";
 import { useRouter } from "next/navigation";
 import { getTeamDesktopActivity, getTeamCurrentActivity } from "@/app/api/api";
 import { toast } from "sonner";
@@ -109,19 +112,44 @@ export default function AdminWfhMonitorPage() {
   const employeeFilters = useEmployeeSearchFilters(rows);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [date, setDate] = useState(() => new Date().toISOString().split("T")[0]);
+  const { timezone } = useOrganizationTimezone();
+  const [today, setToday] = useState(() => orgToday(timezone));
+  const [date, setDate] = useState(() => orgToday(timezone));
+  const todayRef = useRef(today);
   const [lastRefreshed, setLastRefreshed] = useState<Date | null>(null);
   const [search, setSearch] = useState("");
   const [currentActivity, setCurrentActivity] = useState<Map<string, CurrentActivity>>(new Map());
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const requestRef = useRef(0);
+  const isToday = date === today;
+  useEffect(() => {
+    const update = () => {
+      if (document.hidden) return;
+      const next = orgToday(timezone);
+      const previous = todayRef.current;
+      if (next !== previous) {
+        todayRef.current = next;
+        setToday(next);
+        setDate(selected => selected === previous ? next : selected);
+      }
+    };
+    update();
+    const timer = setInterval(update, 60_000);
+    document.addEventListener("visibilitychange", update);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", update);
+    };
+  }, [timezone]);
 
   const fetchAll = useCallback(async (silent = false) => {
+    const request = ++requestRef.current;
     if (!silent) setLoading(true); else setRefreshing(true);
     try {
       const [summaryRes, activityRes] = await Promise.all([
         getTeamDesktopActivity(date),
-        getTeamCurrentActivity(),
+        isToday ? getTeamCurrentActivity() : Promise.resolve({ data: [] }),
       ]);
+      if (request !== requestRef.current) return;
       setRows(Array.isArray(summaryRes.data) ? summaryRes.data : []);
       const activityMap = new Map<string, CurrentActivity>();
       if (Array.isArray(activityRes.data)) {
@@ -132,18 +160,21 @@ export default function AdminWfhMonitorPage() {
       setCurrentActivity(activityMap);
       setLastRefreshed(new Date());
     } catch {
-      if (!silent) toast.error("Failed to load WFH activity");
+      if (request === requestRef.current && !silent) toast.error("Failed to load WFH activity");
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (request === requestRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-  }, [date]);
+  }, [date, isToday]);
 
-  useEffect(() => { fetchAll(false); }, [fetchAll]);
-  useEffect(() => {
-    timerRef.current = setInterval(() => fetchAll(true), 15_000);
-    return () => { if (timerRef.current) clearInterval(timerRef.current); };
-  }, [fetchAll]);
+  useEffect(() => { if (!isToday) void fetchAll(false); }, [fetchAll, isToday]);
+  useSocketRefresh("wfh:activity-changed", () => fetchAll(true), {
+    enabled: isToday,
+    minIntervalMs: 30_000,
+    resetKey: date,
+  });
 
   const summary = {
     monitoring:  rows.filter((r) => getStatus(r) === "monitoring").length,

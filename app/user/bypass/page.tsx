@@ -15,9 +15,9 @@ import api, { getProfile, getAttendanceSettings, logAttendanceBypass } from "@/a
 import { usePlanAccess } from "@/components/plan-access-provider";
 import { toast } from "sonner";
 import { AlertTriangle, CheckCircle, Clock, Fingerprint, Loader2, ShieldCheck } from "lucide-react";
+import { AttendancePasskeyRecoveryDialog } from "@/components/attendance-passkey-recovery-dialog";
 import {
   completeMandatoryPasskeySetupAndAuth,
-  recoverAndReRegisterPwaWebAuthn,
   verifyPwaWebAuthnForAttendance,
   type PwaBiometricPolicy,
 } from "@/lib/webauthnAttendance";
@@ -68,9 +68,6 @@ export default function EmployeeBypassPage() {
   const [mandatoryPasskeyBusy, setMandatoryPasskeyBusy] = useState(false);
   const [mandatoryPasskeyError, setMandatoryPasskeyError] = useState<string | null>(null);
   const [showRecoveryDialog, setShowRecoveryDialog] = useState(false);
-  const [showPasswordResetForm, setShowPasswordResetForm] = useState(false);
-  const [recoveryPassword, setRecoveryPassword] = useState("");
-  const [isRecoveringPasskey, setIsRecoveringPasskey] = useState(false);
 
   useEffect(() => {
     const loadData = async () => {
@@ -218,8 +215,8 @@ export default function EmployeeBypassPage() {
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmit = async (e?: React.FormEvent) => {
+    e?.preventDefault();
     if (submitting) return;
     setSubmitting(true);
     setError(null);
@@ -274,9 +271,8 @@ export default function EmployeeBypassPage() {
       }
 
       if (verifyResult.canRecoverCredential) {
-        setShowPasswordResetForm(false);
-        setRecoveryPassword("");
         setShowRecoveryDialog(true);
+        return;
       }
 
       if (verifyResult.status === "cancelled") {
@@ -332,43 +328,6 @@ export default function EmployeeBypassPage() {
       setShowMandatoryPasskeyDialog(false);
     } finally {
       setMandatoryPasskeyBusy(false);
-    }
-  };
-
-  const handleRecoverPasskey = async () => {
-    if (isRecoveringPasskey || !recoveryPassword.trim()) return;
-    setIsRecoveringPasskey(true);
-    try {
-      const result = await recoverAndReRegisterPwaWebAuthn({
-        currentPassword: recoveryPassword,
-        action: form.type,
-      });
-      if (result.status === "verified") {
-        setShowRecoveryDialog(false);
-        setRecoveryPassword("");
-        setShowPasswordResetForm(false);
-        setSubmitting(true);
-        try {
-          await submitBypassPayload({
-            verificationProofToken: result.verificationProofToken,
-          });
-        } finally {
-          setSubmitting(false);
-        }
-        return;
-      }
-      if (result.credentialRegisteredNeedsAuth) {
-        setShowRecoveryDialog(false);
-        setRecoveryPassword("");
-        setShowPasswordResetForm(false);
-        toast.info("New passkey registered! Click Submit again to complete verification.");
-        return;
-      }
-      toast.error(result.message || "Passkey recovery failed. Please try again.");
-    } catch (err: any) {
-      toast.error(err?.response?.data?.message || err?.message || "Failed to submit attendance record");
-    } finally {
-      setIsRecoveringPasskey(false);
     }
   };
 
@@ -634,78 +593,25 @@ export default function EmployeeBypassPage() {
             </Dialog>
 
             {/* Passkey Retry / Recovery Dialog */}
-            <Dialog
+            <AttendancePasskeyRecoveryDialog
               open={showRecoveryDialog}
-              onOpenChange={(v) => {
-                setShowRecoveryDialog(v);
-                if (!v) {
-                  setShowPasswordResetForm(false);
-                  setRecoveryPassword("");
+              onOpenChange={setShowRecoveryDialog}
+              accountName={[profile?.firstName, profile?.middleName, profile?.lastName].filter(Boolean).join(" ")}
+              loginId={profile?.userName ?? ""}
+              action={form.type}
+              onRetry={() => void handleSubmit()}
+              onVerified={async (proof) => {
+                setSubmitting(true);
+                try {
+                  await submitBypassPayload({ verificationProofToken: proof });
+                } catch (err: any) {
+                  toast.error(err?.response?.data?.message || err?.message || "Failed to submit attendance record");
+                } finally {
+                  setSubmitting(false);
                 }
               }}
-            >
-              <DialogContent className="max-w-sm rounded-2xl">
-                <DialogHeader>
-                  <DialogTitle className="flex items-center gap-2 text-base">
-                    <Fingerprint className="w-5 h-5 text-blue-600" />
-                    Passkey Verification Required
-                  </DialogTitle>
-                </DialogHeader>
-                <p className="text-sm text-muted-foreground leading-relaxed">
-                  {showPasswordResetForm
-                    ? "Confirm your account password to revoke your unavailable passkey and register a new passkey on this device."
-                    : "Device verification did not complete. Retry your registered passkey, or recover access if your passkey is no longer available on this device."}
-                </p>
-                {!showPasswordResetForm ? (
-                  <div className="flex flex-col gap-2 mt-2">
-                    <Button
-                      type="button"
-                      onClick={() => {
-                        setShowRecoveryDialog(false);
-                      }}
-                      className="w-full rounded-xl"
-                    >
-                      Close &amp; Retry Submit
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => setShowPasswordResetForm(true)}
-                      className="w-full rounded-xl"
-                    >
-                      Passkey Unavailable? Recover with Password
-                    </Button>
-                  </div>
-                ) : (
-                  <div className="flex flex-col gap-2 mt-2">
-                    <Input
-                      type="password"
-                      placeholder="Enter your account password"
-                      value={recoveryPassword}
-                      onChange={(e) => setRecoveryPassword(e.target.value)}
-                      disabled={isRecoveringPasskey}
-                    />
-                    <Button
-                      type="button"
-                      onClick={() => void handleRecoverPasskey()}
-                      disabled={isRecoveringPasskey || !recoveryPassword.trim()}
-                      className="w-full rounded-xl"
-                    >
-                      {isRecoveringPasskey ? "Verifying..." : "Verify Password & Re-register"}
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => setShowPasswordResetForm(false)}
-                      disabled={isRecoveringPasskey}
-                      className="w-full rounded-xl"
-                    >
-                      Back
-                    </Button>
-                  </div>
-                )}
-              </DialogContent>
-            </Dialog>
+              onRegistered={() => toast.info("Passkey saved. Click Submit again to complete verification.")}
+            />
           </CardContent>
         </Card>
       </div>

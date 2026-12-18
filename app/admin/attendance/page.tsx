@@ -30,6 +30,7 @@ import Link from "next/link";
 import { DataTable } from "@/components/ui/data-table";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { AttendanceStatusBadge, getAttendanceStatusPresentation } from "@/components/attendance-status-badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogTrigger } from "@/components/ui/dialog";
 import AttendanceReportModal from "./components/AttendanceReportModal";
@@ -72,67 +73,6 @@ type Attendance = {
   outFallbackReason?: string | null;
   officeTripId?: string | null;
   tripType?: string | null;
-};
-
-const statusGradientMap: Record<string, string> = {
-  present: "bg-gradient-to-r from-green-200 to-green-100 text-green-800",
-  absent: "bg-gradient-to-r from-red-200 to-red-100 text-red-800",
-  "incomplete-hours":
-    "bg-gradient-to-r from-amber-200 to-amber-100 text-amber-900",
-  "half-day": "bg-gradient-to-r from-yellow-200 to-yellow-100 text-yellow-800",
-  late: "bg-gradient-to-r from-orange-200 to-orange-100 text-orange-800",
-  "on-leave": "bg-gradient-to-r from-blue-200 to-blue-100 text-blue-800",
-  holiday: "bg-gradient-to-r from-purple-200 to-purple-100 text-purple-800",
-  weekend: "bg-gradient-to-r from-gray-200 to-gray-100 text-gray-800",
-  "work-from-home": "bg-gradient-to-r from-cyan-200 to-cyan-100 text-cyan-800",
-  "present-complete": "bg-gradient-to-r from-green-200 to-green-100 text-green-800",
-  "present-not-complete": "bg-gradient-to-r from-amber-200 to-amber-100 text-amber-900",
-  "present-incomplete-hours": "bg-gradient-to-r from-amber-200 to-amber-100 text-amber-900",
-  "present-complete-late": "bg-gradient-to-r from-orange-200 to-orange-100 text-orange-800",
-  "present-not-complete-late": "bg-gradient-to-r from-orange-200 to-orange-100 text-orange-800",
-  "present-incomplete-hours-late": "bg-gradient-to-r from-orange-200 to-orange-100 text-orange-800",
-  "present-late": "bg-gradient-to-r from-orange-200 to-orange-100 text-orange-800",
-};
-
-const statusLabelMap: Record<string, string> = {
-  present: "Present",
-  absent: "Absent",
-  "incomplete-hours": "Incomplete Hours",
-  "half-day": "Half Day",
-  late: "Late",
-  "on-leave": "On Leave",
-  holiday: "Holiday",
-  weekend: "Weekend",
-  "work-from-home": "Work From Home",
-  "present-complete": "Present — Complete",
-  "present-not-complete": "Present — Not Complete",
-  "present-incomplete-hours": "Present — Incomplete Hours",
-  "present-complete-late": "Present — Complete, Late",
-  "present-not-complete-late": "Present — Not Complete, Late",
-  "present-incomplete-hours-late": "Present — Incomplete Hours, Late",
-  "present-late": "Present — Late",
-};
-
-function resolveCompoundStatusKey(
-  status: string,
-  completionStatus?: string | null,
-  punctualityStatus?: string | null
-): string {
-  if (status === "present" && completionStatus) {
-    const parts = [`present-${completionStatus}`];
-    if (punctualityStatus === "late") parts.push("late");
-    return parts.join("-");
-  }
-  if (status === "present" && punctualityStatus === "late") {
-    return "present-late";
-  }
-  return status;
-}
-
-const tripTypeLabelMap: Record<string, string> = {
-  OFFICE_TRIP: "Office Trip",
-  CLIENT_VISIT: "Client Visit",
-  OTHER: "Trip",
 };
 
 const parseTime = (timeStr: string) =>
@@ -559,38 +499,15 @@ function buildColumns(
     },
   },
   {
-    accessorKey: "status",
+    id: "status",
+    accessorFn: (row) => getAttendanceStatusPresentation(row).label,
     header: () => (
       <div className="flex items-center gap-1">
         <BadgeCheck className="w-4 h-4" />
         <span>Status</span>
       </div>
     ),
-    cell: ({ row }) => {
-      const { status, completionStatus, punctualityStatus } = row.original;
-      const compoundKey = resolveCompoundStatusKey(status, completionStatus, punctualityStatus);
-      const label = statusLabelMap[compoundKey] || statusLabelMap[status] || status;
-      const gradientClass = statusGradientMap[compoundKey] || statusGradientMap[status] || "bg-gradient-to-r from-gray-200 to-gray-100 text-gray-800";
-      const tripType = row.original.tripType;
-
-      return (
-        <div className="flex flex-wrap items-center gap-1">
-          <span
-            className={`text-xs px-3 py-1 rounded-full font-semibold shadow-sm ${gradientClass}`}
-          >
-            {label}
-          </span>
-          {tripType && (
-            <span
-              className="text-xs px-3 py-1 rounded-full font-semibold shadow-sm bg-gradient-to-r from-sky-200 to-sky-100 text-sky-800"
-              title="Attendance validation was bypassed due to an approved/pending office trip request"
-            >
-              {tripTypeLabelMap[tripType] || "Trip"}
-            </span>
-          )}
-        </div>
-      );
-    },
+    cell: ({ row }) => <AttendanceStatusBadge {...row.original} />,
   },
 ];
 }

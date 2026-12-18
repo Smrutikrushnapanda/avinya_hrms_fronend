@@ -7,12 +7,14 @@ import {
   Loader2,
   Send,
   FileText,
+  FileSpreadsheet,
   Filter,
   RefreshCw,
   Trash2,
   ExternalLink,
   Plane,
   Paperclip,
+  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -57,7 +59,7 @@ import {
   createOfficeTrip,
   deleteOfficeTrip,
 } from "@/app/api/api";
-import { format } from "date-fns";
+import { format, isValid, parseISO } from "date-fns";
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -128,6 +130,7 @@ interface Expense {
   amount: number;
   receiptUrl?: string | null;
   status: string;
+  adminRemarks?: string | null;
   createdAt: string;
 }
 
@@ -200,6 +203,10 @@ export default function UserExpensesPage() {
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [expensesLoading, setExpensesLoading] = useState(false);
   const [statusFilter, setStatusFilter] = useState("all");
+  const [categoryFilter, setCategoryFilter] = useState("all");
+  const [fromDateFilter, setFromDateFilter] = useState("");
+  const [toDateFilter, setToDateFilter] = useState("");
+  const [exportingExcel, setExportingExcel] = useState(false);
 
   const [tableState, setTableState] = useState<TableState>({
     page: 0,
@@ -732,15 +739,37 @@ export default function UserExpensesPage() {
 
   // ─── Filter & paginate: expenses ────────────────────────────────────────
 
-  const filtered = useMemo(
-    () =>
-      statusFilter === "all"
-        ? expenses
-        : expenses.filter(
-            (e) => e.status?.toLowerCase() === statusFilter.toLowerCase()
-          ),
-    [expenses, statusFilter]
-  );
+  const expenseCategoryOptions = useMemo(() => {
+    const set = new Set<string>(EXPENSE_CATEGORIES);
+    expenses.forEach((e) => {
+      if (e.category) set.add(e.category);
+    });
+    return Array.from(set);
+  }, [expenses]);
+
+  const filtered = useMemo(() => {
+    return expenses.filter((e) => {
+      if (
+        statusFilter !== "all" &&
+        e.status?.toLowerCase() !== statusFilter.toLowerCase()
+      ) {
+        return false;
+      }
+      if (
+        categoryFilter !== "all" &&
+        (e.category || "").toLowerCase() !== categoryFilter.toLowerCase()
+      ) {
+        return false;
+      }
+      if (fromDateFilter || toDateFilter) {
+        const rawDate = e.expenseDate ? String(e.expenseDate).slice(0, 10) : "";
+        if (!rawDate) return false;
+        if (fromDateFilter && rawDate < fromDateFilter) return false;
+        if (toDateFilter && rawDate > toDateFilter) return false;
+      }
+      return true;
+    });
+  }, [expenses, statusFilter, categoryFilter, fromDateFilter, toDateFilter]);
 
   const searched = useMemo(() => {
     const q = tableState.search.toLowerCase().trim();
@@ -753,6 +782,65 @@ export default function UserExpensesPage() {
         e.expenseType.toLowerCase().includes(q)
     );
   }, [filtered, tableState.search]);
+
+  const hasActiveExpenseFilters =
+    statusFilter !== "all" ||
+    categoryFilter !== "all" ||
+    Boolean(fromDateFilter) ||
+    Boolean(toDateFilter) ||
+    Boolean(tableState.search.trim());
+
+  const resetExpenseFilters = () => {
+    setStatusFilter("all");
+    setCategoryFilter("all");
+    setFromDateFilter("");
+    setToDateFilter("");
+    setTableState((prev) => ({ ...prev, page: 0, search: "" }));
+  };
+
+  const handleExportExpensesExcel = async () => {
+    if (searched.length === 0) {
+      toast.error("No expenses to export for selected filters");
+      return;
+    }
+    setExportingExcel(true);
+    try {
+      const XLSX = await import("xlsx");
+      const exportDate = (value?: string | null, pattern = "yyyy-MM-dd") => {
+        if (!value) return "-";
+        const parsed = parseISO(value);
+        return isValid(parsed) ? format(parsed, pattern) : String(value).slice(0, 10);
+      };
+      const rows = searched.map((expense, index) => ({
+        "Sl#": index + 1,
+        Title: expense.title || "-",
+        Category: expense.category || "-",
+        "Expense Type": expense.expenseType || "-",
+        "Project Name": expense.projectName || "-",
+        "Expense Date": exportDate(expense.expenseDate, "yyyy-MM-dd"),
+        Currency: expense.currency || "INR",
+        Amount: Number(expense.amount) || 0,
+        Status: expense.status || "PENDING",
+        "Admin Remarks": expense.adminRemarks || "-",
+        "Submitted At": exportDate(expense.createdAt, "yyyy-MM-dd HH:mm"),
+        "Receipt URL": expense.receiptUrl || "-",
+      }));
+      const worksheet = XLSX.utils.json_to_sheet(rows);
+      worksheet["!cols"] = [8, 30, 22, 20, 26, 14, 10, 14, 14, 34, 20, 48].map(
+        (wch) => ({ wch })
+      );
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, worksheet, "My Expenses");
+      const statusSlug = statusFilter === "all" ? "all" : statusFilter.toLowerCase();
+      const filename = `My_Expenses_${statusSlug}_${format(new Date(), "yyyyMMdd_HHmm")}.xlsx`;
+      XLSX.writeFile(workbook, filename, { compression: true });
+      toast.success(`Exported ${searched.length} expense(s) to Excel`);
+    } catch {
+      toast.error("Failed to export expenses to Excel");
+    } finally {
+      setExportingExcel(false);
+    }
+  };
 
   const pageCount = Math.max(1, Math.ceil(searched.length / tableState.pageSize));
   const pageData = searched.slice(
@@ -867,27 +955,108 @@ export default function UserExpensesPage() {
 
           {/* Expense Table */}
           <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-4">
+            <CardHeader className="flex flex-col gap-4 space-y-0 pb-4 lg:flex-row lg:items-center lg:justify-between">
               <div>
                 <CardTitle className="flex items-center gap-2">
                   <FileText className="h-5 w-5" />
                   My Expenses
                 </CardTitle>
-                <CardDescription>All your submitted expense claims</CardDescription>
+                <CardDescription>
+                  All your submitted expense claims ({searched.length} shown)
+                </CardDescription>
               </div>
-              <div className="flex items-center gap-2">
-                <Filter className="h-4 w-4 text-muted-foreground" />
-                <Select value={statusFilter} onValueChange={setStatusFilter}>
-                  <SelectTrigger className="w-[140px]">
-                    <SelectValue placeholder="Filter" />
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1.5">
+                  <Filter className="h-4 w-4 text-muted-foreground" />
+                  <Select
+                    value={statusFilter}
+                    onValueChange={(val) => {
+                      setStatusFilter(val);
+                      setTableState((prev) => ({ ...prev, page: 0 }));
+                    }}
+                  >
+                    <SelectTrigger className="w-[130px]">
+                      <SelectValue placeholder="Status" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All Status</SelectItem>
+                      <SelectItem value="pending">Pending</SelectItem>
+                      <SelectItem value="approved">Approved</SelectItem>
+                      <SelectItem value="rejected">Rejected</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <Select
+                  value={categoryFilter}
+                  onValueChange={(val) => {
+                    setCategoryFilter(val);
+                    setTableState((prev) => ({ ...prev, page: 0 }));
+                  }}
+                >
+                  <SelectTrigger className="w-[165px]">
+                    <SelectValue placeholder="Category" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="all">All</SelectItem>
-                    <SelectItem value="pending">Pending</SelectItem>
-                    <SelectItem value="approved">Approved</SelectItem>
-                    <SelectItem value="rejected">Rejected</SelectItem>
+                    <SelectItem value="all">All Categories</SelectItem>
+                    {expenseCategoryOptions.map((cat) => (
+                      <SelectItem key={cat} value={cat}>
+                        {cat}
+                      </SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
+
+                <Input
+                  type="date"
+                  value={fromDateFilter}
+                  onChange={(e) => {
+                    setFromDateFilter(e.target.value);
+                    setTableState((prev) => ({ ...prev, page: 0 }));
+                  }}
+                  title="From Date"
+                  aria-label="From Date"
+                  className="w-[145px]"
+                />
+
+                <Input
+                  type="date"
+                  value={toDateFilter}
+                  min={fromDateFilter || undefined}
+                  onChange={(e) => {
+                    setToDateFilter(e.target.value);
+                    setTableState((prev) => ({ ...prev, page: 0 }));
+                  }}
+                  title="To Date"
+                  aria-label="To Date"
+                  className="w-[145px]"
+                />
+
+                {hasActiveExpenseFilters && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={resetExpenseFilters}
+                    className="gap-1 text-muted-foreground"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    Reset
+                  </Button>
+                )}
+
+                <Button
+                  variant="outline"
+                  onClick={handleExportExpensesExcel}
+                  disabled={exportingExcel || expensesLoading || searched.length === 0}
+                  className="gap-2"
+                >
+                  {exportingExcel ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <FileSpreadsheet className="h-4 w-4" />
+                  )}
+                  Export Excel
+                </Button>
               </div>
             </CardHeader>
             <CardContent>
