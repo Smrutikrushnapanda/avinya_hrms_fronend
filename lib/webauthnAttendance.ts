@@ -22,6 +22,16 @@ export interface PwaBiometricPolicy {
   allowSelfieFallbackOnBiometricUnavailable: boolean;
 }
 
+// WebAuthn deliberately does not reliably distinguish an absent passkey from
+// cancellation or timeout. Keep attendance blocked, but offer explicit recovery.
+function isAmbiguousAuthenticationFailure(err: unknown): boolean {
+  const error = err as { name?: string; code?: string; cause?: { name?: string } } | null;
+  if (error?.code === "ERROR_CEREMONY_ABORTED" || error?.name === "AbortError") {
+    return false;
+  }
+  return error?.name === "NotAllowedError" || error?.cause?.name === "NotAllowedError";
+}
+
 export interface WebAuthnPunchResult {
   status:
     | "not_required"
@@ -191,6 +201,10 @@ export async function registerPwaWebAuthnCredential(prefetchedRegistration?: {
       deviceLabel,
     });
 
+    if (!verifyRes.data?.verified || !verifyRes.data?.credential?.id) {
+      return { ok: false, message: "The server did not confirm passkey registration. Please retry." };
+    }
+
     return {
       ok: true,
       credential: verifyRes.data?.credential,
@@ -241,8 +255,8 @@ async function performWebAuthnAuthentication(
       const optRes = await getWebAuthnAuthOptions(action);
       if (!optRes.data?.hasRegisteredCredential || !optRes.data?.options) {
         return {
-          status: "failed",
-          message: "No registered WebAuthn credential found on server.",
+          status: "needs_setup",
+          message: "Set up a passkey for this device before marking attendance.",
         };
       }
       challengeId = optRes.data.challengeId;
@@ -257,8 +271,8 @@ async function performWebAuthnAuthentication(
     const localOnlyAuthOptions: Parameters<typeof startAuthentication>[0]["optionsJSON"] = {
       ...options!,
       userVerification: "required",
-      // Force 'internal' transport + 'client-device' hint so iOS Safari / iOS PWA
-      // invokes local Face ID / Touch ID instead of the cross-device hybrid QR prompt.
+      // Prefer a local authenticator. These are browser hints, not a guarantee
+      // that a matching credential is available on the current device.
       allowCredentials: options!.allowCredentials?.map((cred) => ({
         ...cred,
         transports: ["internal"],
@@ -275,6 +289,10 @@ async function performWebAuthnAuthentication(
       response: assertionResponse,
     });
 
+    if (!verifyRes.data?.verified || !verifyRes.data?.verificationProofToken) {
+      return { status: "failed", message: "The server did not issue a valid attendance verification proof. Please retry." };
+    }
+
     return {
       status: "verified",
       verificationProofToken: verifyRes.data?.verificationProofToken,
@@ -286,8 +304,16 @@ async function performWebAuthnAuthentication(
       response?: { status?: number; data?: { message?: string } };
     };
 
-    // Handle cancellation separately from missing/invalid credentials so
-    // dismissing Face ID aborts attendance cleanly without opening recovery.
+    // Safari reports missing local credentials through NotAllowedError too.
+    // Do not silently register, revoke or bypass a credential on this error.
+    // Offer Retry / password-protected setup / Cancel instead.
+    if (isAmbiguousAuthenticationFailure(err)) {
+      return {
+        status: "failed",
+        canRecoverCredential: true,
+        message: "Device verification did not complete. Retry, or set up a passkey on this device if no matching passkey is available. Attendance was not submitted.",
+      };
+    }
     if (isUserCancelOrNotAllowed(err)) {
       return {
         status: "cancelled",
@@ -425,15 +451,8 @@ export async function verifyPwaWebAuthnForAttendance(params: {
     return { status: "needs_setup" };
   }
 
-  const optRes = await getWebAuthnAuthOptions(action);
-  const { hasRegisteredCredential, challengeId, options } = optRes.data || {};
-
-  if (!hasRegisteredCredential || !challengeId || !options) {
-    return { status: "needs_setup" };
-  }
-
-  // Subsequent attendance: authenticate directly using the existing credential.
-  return performWebAuthnAuthentication(action, { challengeId, options });
+  // Fetch fresh, action-bound options inside the error-handling boundary.
+  return performWebAuthnAuthentication(action);
 }
 
 export async function completeMandatoryPasskeySetupAndAuth(

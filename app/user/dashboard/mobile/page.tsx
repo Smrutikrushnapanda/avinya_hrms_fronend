@@ -1414,8 +1414,8 @@ const map: Record<string, { status: AttendanceStatus; inTime?: string; outTime?:
           </DialogHeader>
           <p className="text-sm text-muted-foreground leading-relaxed">
             {showPasswordResetForm
-              ? "Confirm your account password to revoke your unavailable passkey and register a new passkey on this device."
-              : "Device verification did not complete. Retry your registered passkey, or recover access if your passkey is no longer available on this device."}
+              ? "Confirm your account password to set up a passkey on this device. Other registered passkeys will remain available."
+              : "Device verification did not complete. If your phone says no matching passkeys are saved, set up a passkey on this device. Otherwise, retry verification or cancel."}
           </p>
 
           {!showPasswordResetForm ? (
@@ -1434,7 +1434,7 @@ const map: Record<string, { status: AttendanceStatus; inTime?: string; outTime?:
                 onClick={() => setShowPasswordResetForm(true)}
                 className="w-full rounded-xl"
               >
-                Passkey Unavailable? Re-register
+                Set Up Passkey on This Device
               </Button>
               <Button
                 variant="ghost"
@@ -1462,7 +1462,7 @@ const map: Record<string, { status: AttendanceStatus; inTime?: string; outTime?:
                 >
                   {isRecoveringPasskey
                     ? "Recovering..."
-                    : "Verify Password & Re-register Passkey"}
+                    : "Verify Password & Set Up Passkey"}
                 </Button>
                 <Button
                   variant="ghost"
