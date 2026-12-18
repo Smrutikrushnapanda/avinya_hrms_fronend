@@ -231,10 +231,10 @@ export default function MobileLayout({ children }: { children: ReactNode }) {
 
       {/* Keep the app's tabs separate from the black system gesture inset. */}
       <div
-        className="fixed bottom-0 left-0 w-full bg-black border-t border-white/10 shadow-lg z-50"
+        className="fixed bottom-0 left-0 w-full shadow-lg z-50"
         style={{ height: "calc(64px + env(safe-area-inset-bottom, 0px))" }}
       >
-        <div className="flex items-end h-[63px] relative">
+        <div className="relative flex h-16 items-end border-t border-border bg-card/80 backdrop-blur-md">
           {tabs.map((tab, index) => {
             const isCenter = hasServicesCenter && index === 2;
             const isActive = activeTab === index;
@@ -247,20 +247,20 @@ export default function MobileLayout({ children }: { children: ReactNode }) {
                     whileTap={{ scale: 0.9 }}
                     animate={sheetOpen ? { rotate: 45 } : { rotate: 0 }}
                     onClick={() => setSheetOpen((prev) => !prev)}
-                    className="absolute left-1/2 -translate-x-1/2 w-14 h-14 rounded-full flex items-center justify-center shadow-lg bg-[#1D4ED8]"
+                    className="absolute left-1/2 -translate-x-1/2 w-14 h-14 rounded-full flex items-center justify-center shadow-lg bg-primary"
                     style={{
                       bottom: "22px",
-                      boxShadow: "0 0 0 4px #000000, 0 4px 16px rgba(37,99,235,0.45)",
+                      boxShadow: "0 4px 16px color-mix(in srgb, var(--primary) 40%, transparent)",
                     }}
                   >
                     <motion.div
                       animate={{ rotate: sheetOpen ? 45 : 0 }}
                       transition={{ type: "spring", stiffness: 200, damping: 15 }}
                     >
-                      <LayoutGrid className="w-6 h-6 text-white" />
+                      <LayoutGrid className="w-6 h-6 text-primary-foreground" />
                     </motion.div>
                   </motion.button>
-                  <span className={`text-[10px] ${isActive || sheetOpen ? "text-blue-400 font-semibold" : "text-white/75 font-medium"}`}>
+                  <span className={`text-[10px] ${isActive || sheetOpen ? "text-primary font-semibold" : "text-muted-foreground font-medium"}`}>
                     {tab.name}
                   </span>
                 </div>
@@ -271,12 +271,12 @@ export default function MobileLayout({ children }: { children: ReactNode }) {
               <button
                 key={tab.name}
                 onClick={() => tab.href && router.push(tab.href)}
-                className={`flex-1 flex flex-col items-center pt-1 pb-3 relative ${isActive ? "text-blue-400" : "text-white/75"}`}
+                className={`flex-1 flex flex-col items-center pt-1 pb-3 relative ${isActive ? "text-primary" : "text-muted-foreground"}`}
               >
                 {isActive && (
                   <motion.span
                     layoutId="navActiveIndicator"
-                    className="absolute top-0 left-1/2 -translate-x-1/2 w-8 h-[3px] bg-blue-400 rounded-b-full"
+                    className="absolute top-0 left-1/2 -translate-x-1/2 w-8 h-[3px] bg-primary rounded-b-full"
                     transition={{ type: "spring", stiffness: 300, damping: 30 }}
                   />
                 )}
