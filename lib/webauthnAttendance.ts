@@ -95,6 +95,25 @@ function isUserCancelOrNotAllowed(err: unknown): boolean {
   return name === "NotAllowedError" || name === "AbortError";
 }
 
+function validateWebAuthnRpIdForCurrentHost(rpId?: string): string | null {
+  if (!rpId || typeof window === "undefined") {
+    return "WebAuthn Relying Party ID is missing.";
+  }
+  const normalizedRp = rpId.toLowerCase();
+  if (
+    normalizedRp === "vercel.app" ||
+    normalizedRp === "duckdns.org" ||
+    normalizedRp === "netlify.app"
+  ) {
+    return `Invalid shared domain RP ID (${rpId}).`;
+  }
+  const hostname = window.location.hostname.toLowerCase();
+  if (hostname !== normalizedRp && !hostname.endsWith(`.${normalizedRp}`)) {
+    return `Passkey domain (${rpId}) does not match current PWA hostname (${hostname}).`;
+  }
+  return null;
+}
+
 export async function registerPwaWebAuthnCredential(prefetchedRegistration?: {
   challengeId: string;
   options: Parameters<typeof startRegistration>[0]["optionsJSON"];
@@ -142,8 +161,29 @@ export async function registerPwaWebAuthnCredential(prefetchedRegistration?: {
       };
     }
 
+    const rpError = validateWebAuthnRpIdForCurrentHost(options.rp?.id);
+    if (rpError) {
+      return { ok: false, message: rpError };
+    }
+
+    const sanitizedRegistrationOptions: Parameters<typeof startRegistration>[0]["optionsJSON"] = {
+      ...options,
+      authenticatorSelection: {
+        ...options.authenticatorSelection,
+        authenticatorAttachment: "platform",
+        residentKey: "required",
+        requireResidentKey: true,
+        userVerification: "required",
+      },
+      excludeCredentials: options.excludeCredentials?.map((cred) => ({
+        ...cred,
+        transports: ["internal"],
+      })),
+      hints: options.hints?.length ? options.hints : ["client-device"],
+    };
+
     const registrationResponse = await startRegistration({
-      optionsJSON: options,
+      optionsJSON: sanitizedRegistrationOptions,
     });
     const verifyRes = await verifyWebAuthnRegister({
       challengeId,
@@ -209,8 +249,25 @@ async function performWebAuthnAuthentication(
       options = optRes.data.options;
     }
 
+    const rpError = validateWebAuthnRpIdForCurrentHost(options!.rpId);
+    if (rpError) {
+      return { status: "blocked", message: rpError };
+    }
+
+    const localOnlyAuthOptions: Parameters<typeof startAuthentication>[0]["optionsJSON"] = {
+      ...options!,
+      userVerification: "required",
+      // Force 'internal' transport + 'client-device' hint so iOS Safari / iOS PWA
+      // invokes local Face ID / Touch ID instead of the cross-device hybrid QR prompt.
+      allowCredentials: options!.allowCredentials?.map((cred) => ({
+        ...cred,
+        transports: ["internal"],
+      })),
+      hints: options!.hints?.length ? options!.hints : ["client-device"],
+    };
+
     const assertionResponse = await startAuthentication({
-      optionsJSON: options!,
+      optionsJSON: localOnlyAuthOptions,
     });
 
     const verifyRes = await verifyWebAuthnAuth({
@@ -229,11 +286,12 @@ async function performWebAuthnAuthentication(
       response?: { status?: number; data?: { message?: string } };
     };
 
-    // Never treat failed or cancelled authentication as an unsupported device.
+    // Handle cancellation separately from missing/invalid credentials so
+    // dismissing Face ID aborts attendance cleanly without opening recovery.
     if (isUserCancelOrNotAllowed(err)) {
       return {
         status: "cancelled",
-        canRecoverCredential: true,
+        canRecoverCredential: false,
         message:
           "Device verification was cancelled or did not complete. Attendance was not submitted.",
       };
