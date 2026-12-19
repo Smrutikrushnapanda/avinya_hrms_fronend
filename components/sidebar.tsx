@@ -367,16 +367,6 @@ export default function Sidebar() {
     if (count <= 0) return null;
     const display = count > 99 ? "99+" : String(count);
     return (
-      <span className="ml-auto min-w-[20px] h-5 bg-red-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center px-1">
-        {display}
-      </span>
-    );
-  };
-
-  const renderCollapsedBadge = (count: number) => {
-    if (count <= 0) return null;
-    const display = count > 99 ? "99+" : String(count);
-    return (
       <span className="absolute -top-1 -right-1 min-w-[16px] h-4 bg-red-500 text-white text-[9px] font-bold rounded-full flex items-center justify-center px-0.5">
         {display}
       </span>
@@ -461,7 +451,6 @@ export default function Sidebar() {
                             : "text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 hover:text-gray-900 dark:hover:text-gray-100"
                         )}
                       >
-                        {/* Icon — with red badge in collapsed mode */}
                         <div className="relative flex-shrink-0">
                           <AnimatedIcon
                             icon={item.icon}
@@ -470,13 +459,13 @@ export default function Sidebar() {
                             className={sidebarIconGradientClass}
                             gradient
                           />
-                          {!isExpanded && renderCollapsedBadge(getPendingCount(item))}
+                          {renderBadge(getPendingCount(item))}
                         </div>
                         {isExpanded && (
                           <>
                             <span
                               className={cn(
-                                "font-medium transition-colors duration-200",
+                                "min-w-0 truncate text-left font-medium transition-colors duration-200",
                                 isGroupActive
                                   ? "text-gray-900 dark:text-gray-100"
                                   : "text-gray-600 dark:text-gray-400 group-hover:text-gray-900 dark:group-hover:text-gray-100"
@@ -484,10 +473,9 @@ export default function Sidebar() {
                             >
                               {item.name}
                             </span>
-                            {renderBadge(getPendingCount(item))}
                             <ChevronDown
                               className={cn(
-                                "ml-auto h-4 w-4 transition-transform duration-200",
+                                "ml-auto h-4 w-4 shrink-0 transition-transform duration-200",
                                 isOpen && "rotate-180"
                               )}
                             />
@@ -505,7 +493,6 @@ export default function Sidebar() {
                             : "text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 hover:text-gray-900 dark:hover:text-gray-100"
                         )}
                       >
-                        {/* Icon — with red badge in collapsed mode */}
                         <div className="relative flex-shrink-0">
                           <AnimatedIcon
                             icon={item.icon}
@@ -514,30 +501,23 @@ export default function Sidebar() {
                             className={sidebarIconGradientClass}
                             gradient
                           />
-                          {!isExpanded && renderCollapsedBadge(
+                          {renderBadge(
                             item.href === "/user/messages"
                               ? chatUnreadCount
                               : getPendingCount(item)
                           )}
                         </div>
                         {isExpanded && (
-                          <>
-                            <span
-                              className={cn(
-                                "font-medium transition-colors duration-200",
-                                isActive
-                                  ? "text-gray-900 dark:text-gray-100"
-                                  : "text-gray-600 dark:text-gray-400 group-hover:text-gray-900 dark:group-hover:text-gray-100"
-                              )}
-                            >
-                              {item.name}
-                            </span>
-                            {renderBadge(
-                              item.href === "/user/messages"
-                                ? chatUnreadCount
-                                : getPendingCount(item)
+                          <span
+                            className={cn(
+                              "font-medium transition-colors duration-200",
+                              isActive
+                                ? "text-gray-900 dark:text-gray-100"
+                                : "text-gray-600 dark:text-gray-400 group-hover:text-gray-900 dark:group-hover:text-gray-100"
                             )}
-                          </>
+                          >
+                            {item.name}
+                          </span>
                         )}
                       </Link>
                     )}
@@ -570,7 +550,6 @@ export default function Sidebar() {
                             : "text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 hover:text-gray-900 dark:hover:text-gray-100"
                         )}
                       >
-                        {/* Icon — with red badge in collapsed mode */}
                         <div className="relative flex-shrink-0">
                           <AnimatedIcon
                             icon={child.icon}
@@ -579,23 +558,18 @@ export default function Sidebar() {
                             className={sidebarIconGradientClass}
                             gradient
                           />
-                          {!isExpanded && renderCollapsedBadge(getPendingCount(child))}
+                          {renderBadge(getPendingCount(child))}
                         </div>
-                        {isExpanded && (
-                          <>
-                            <span
-                              className={cn(
-                                "font-medium transition-colors duration-200",
-                                isChildActive
-                                  ? "text-gray-900 dark:text-gray-100"
-                                  : "text-gray-600 dark:text-gray-400 group-hover:text-gray-900 dark:group-hover:text-gray-100"
-                              )}
-                            >
-                              {child.name}
-                            </span>
-                            {renderBadge(getPendingCount(child))}
-                          </>
-                        )}
+                        <span
+                          className={cn(
+                            "font-medium transition-colors duration-200",
+                            isChildActive
+                              ? "text-gray-900 dark:text-gray-100"
+                              : "text-gray-600 dark:text-gray-400 group-hover:text-gray-900 dark:group-hover:text-gray-100"
+                          )}
+                        >
+                          {child.name}
+                        </span>
                       </Link>
                     );
                   })}
