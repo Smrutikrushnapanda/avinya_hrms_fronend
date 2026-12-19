@@ -238,7 +238,7 @@ export default function MessageList() {
   }, [conversations, onlineUsers]);
 
   return (
-    <div className="h-[calc(100dvh-env(safe-area-inset-top,0px))] bg-background text-foreground flex flex-col overflow-hidden pb-[calc(64px+env(safe-area-inset-bottom,0px))]">
+    <div className="h-full bg-background text-foreground flex flex-col overflow-hidden pb-[calc(64px+env(safe-area-inset-bottom,0px))]">
       <div className="sticky top-0 z-20 shrink-0 bg-background">
         <MobileTabHeader
           title="Chats"

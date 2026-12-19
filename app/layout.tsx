@@ -12,6 +12,11 @@ export const metadata: Metadata = {
   title: "Avinya HRMS – Reinventing the Way You Work",
   description: "Streamline your workforce with Avinya HRMS – your all-in-one solution for modern human resource management.",
   manifest: "/manifest.webmanifest",
+  appleWebApp: {
+    capable: true,
+    title: "Avinya HRMS",
+    statusBarStyle: "default",
+  },
   icons: {
     icon: [
       { url: "/favicon.ico", sizes: "any" },
@@ -33,8 +38,6 @@ export const viewport: Viewport = {
   maximumScale: 1,
   interactiveWidget: "resizes-content",
   themeColor: [
-    { media: "(display-mode: standalone)", color: "#000000" },
-    { media: "(max-width: 767px)", color: "#000000" },
     { media: "(prefers-color-scheme: light)", color: "#ffffff" },
     { media: "(prefers-color-scheme: dark)", color: "#0a0a0a" },
   ],
@@ -49,10 +52,6 @@ export default function RootLayout({
     <html lang="en" suppressHydrationWarning>
       <head>
         <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
-        <meta name="apple-mobile-web-app-capable" content="yes" />
-        <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-        <meta name="apple-mobile-web-app-title" content="Avinya HRMS" />
-        <meta name="mobile-web-app-capable" content="yes" />
       </head>
       <body className="bg-background text-foreground" suppressHydrationWarning>
         <ThemeProvider

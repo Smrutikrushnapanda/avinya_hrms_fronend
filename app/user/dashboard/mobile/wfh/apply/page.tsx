@@ -85,7 +85,10 @@ export default function MobileApplyWfhPage() {
 
   return (
     <div className="min-h-screen bg-background">
-      <div className="relative flex items-center gap-3 overflow-hidden bg-[#1D4ED8] px-4 pt-3 pb-10 text-white dark:bg-[#1E40AF]">
+      <div
+        className="relative flex items-center gap-3 overflow-hidden bg-[#1D4ED8] px-4 pb-10 text-white dark:bg-[#1E40AF]"
+        style={{ paddingTop: "calc(0.75rem + env(safe-area-inset-top, 0px))" }}
+      >
         <AnimatedHeaderBg />
         <Button
           variant="ghost"

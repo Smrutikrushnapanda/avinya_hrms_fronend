@@ -107,7 +107,10 @@ export default function MobileHomeHeader({
         ))}
       </div>
 
-      <div className="relative flex items-center justify-between gap-3 px-5 pt-3 pb-10">
+      <div
+        className="relative flex items-center justify-between gap-3 px-5 pb-10"
+        style={{ paddingTop: "calc(0.75rem + env(safe-area-inset-top, 0px))" }}
+      >
         <button
           type="button"
           onClick={onOpenSidebar}

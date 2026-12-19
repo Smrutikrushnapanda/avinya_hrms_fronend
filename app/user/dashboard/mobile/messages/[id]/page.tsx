@@ -830,7 +830,8 @@ export default function MobileChatPage() {
 
       {/* ── HEADER (never scrolls) ── */}
       <div
-        className="relative z-20 flex shrink-0 cursor-pointer items-center gap-2.5 overflow-hidden bg-[#1D4ED8] px-4 py-3 text-white shadow-sm dark:bg-[#1E40AF]"
+        className="relative z-20 flex shrink-0 cursor-pointer items-center gap-2.5 overflow-hidden bg-[#1D4ED8] px-4 pb-3 text-white shadow-sm dark:bg-[#1E40AF]"
+        style={{ paddingTop: "calc(0.75rem + env(safe-area-inset-top, 0px))" }}
         onClick={() => setShowChatDetails(true)}
       >
         <AnimatedHeaderBg />

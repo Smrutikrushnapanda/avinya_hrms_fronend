@@ -70,7 +70,7 @@ export default function MobileTabHeader({
   const router = useRouter();
   const { isBasicPlan } = usePlanAccess();
   const unreadCount = useUnreadMessages();
-  const containerPaddingClass = compact ? "py-2.5" : "pt-3 pb-5";
+  const containerPaddingClass = compact ? "pb-2.5" : "pb-5";
 
   return (
     <motion.header
@@ -78,6 +78,11 @@ export default function MobileTabHeader({
       animate={{ opacity: 1, y: 0 }}
       transition={{ type: "spring", stiffness: 120, damping: 20 }}
       className={`sticky top-0 z-30 flex shrink-0 items-center justify-between gap-2 overflow-hidden bg-[#1D4ED8] px-4 text-white shadow-sm dark:bg-[#1E40AF] ${containerPaddingClass} ${className}`}
+      style={{
+        paddingTop: compact
+          ? "calc(0.625rem + env(safe-area-inset-top, 0px))"
+          : "calc(0.75rem + env(safe-area-inset-top, 0px))",
+      }}
     >
       <AnimatedHeaderBg />
       <div className="relative z-10 flex min-w-0 flex-1 items-center gap-2">

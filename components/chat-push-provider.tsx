@@ -139,6 +139,10 @@ export default function ChatPushProvider() {
     (async () => {
       try {
         if (Notification.permission === "default") {
+          const alreadyPrompted =
+            localStorage.getItem("hrms_notification_prompted") === "1";
+          if (alreadyPrompted) return;
+          localStorage.setItem("hrms_notification_prompted", "1");
           await Notification.requestPermission();
         }
         if (Notification.permission !== "granted") return;

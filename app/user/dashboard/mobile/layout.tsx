@@ -1,17 +1,28 @@
-import type { Viewport } from "next";
+import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import MobileLayoutClient from "./MobileLayoutClient";
 
-// Single, server-rendered viewport declaration for all employee mobile pages.
-// Opt in to the real gesture inset on supported browsers instead of painting
-// an artificial black strip inside the app.
+// Edge-to-edge mobile PWA metadata: black-translucent removes the iOS
+// translucent white status-bar blur band so each blue header fills cleanly
+// behind the white status bar icons (headers pad with safe-area-inset-top).
+export const metadata: Metadata = {
+  appleWebApp: {
+    capable: true,
+    title: "Avinya HRMS",
+    statusBarStyle: "black-translucent",
+  },
+};
+
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   maximumScale: 1,
   interactiveWidget: "resizes-content",
   viewportFit: "cover",
-  themeColor: "#000000",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#1D4ED8" },
+    { media: "(prefers-color-scheme: dark)", color: "#1E40AF" },
+  ],
 };
 
 export default function MobileLayout({ children }: { children: ReactNode }) {

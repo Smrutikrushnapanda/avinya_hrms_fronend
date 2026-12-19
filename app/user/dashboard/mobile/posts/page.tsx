@@ -163,7 +163,10 @@ export default function MobilePostsPage() {
 
   return (
     <div className="min-h-screen bg-background pb-20">
-      <div className="sticky top-0 z-30 flex items-center justify-between gap-2 overflow-hidden bg-[#1D4ED8] px-4 py-3 text-white shadow-sm dark:bg-[#1E40AF]">
+      <div
+        className="sticky top-0 z-30 flex items-center justify-between gap-2 overflow-hidden bg-[#1D4ED8] px-4 pb-3 text-white shadow-sm dark:bg-[#1E40AF]"
+        style={{ paddingTop: "calc(0.75rem + env(safe-area-inset-top, 0px))" }}
+      >
         <AnimatedHeaderBg />
         <div className="flex items-center gap-3 relative z-10">
           <motion.button

@@ -788,24 +788,27 @@ const map: Record<string, { status: AttendanceStatus; inTime?: string; outTime?:
 
   // ── Camera dialog - Fixed for proper display and permissions
   useEffect(() => {
+    let active = true;
+
     if (open && !capturedImage) {
-      // Start a fresh GPS fix the moment the punch dialog opens — exactly
-      // once per open (retakes reuse the same fix). The shutter stays
-      // disabled until this resolves, so submitPhoto never falls back to a
-      // stale fix from earlier in the session.
-      if (settings.enableGpsValidation && !locationRequestedForDialog.current) {
+      const startLocationIfNeeded = () => {
+        if (!active || !settings.enableGpsValidation || locationRequestedForDialog.current) {
+          return;
+        }
         locationRequestedForDialog.current = true;
         setIsLocating(true);
         requestGeolocation().finally(() => setIsLocating(false));
-      }
+      };
 
       if (typeof navigator.mediaDevices?.getUserMedia !== "function") {
         setCameraStatus("denied");
         toast.error("Camera is not supported in this browser.");
+        startLocationIfNeeded();
         return;
       }
 
-      // Request camera with specific constraints to ensure mobile compatibility
+      // Request camera first, then location sequentially so iOS never stacks
+      // two native system permission dialogs on top of each other.
       navigator.mediaDevices.getUserMedia({ 
         video: { 
           facingMode: "user",
@@ -814,16 +817,21 @@ const map: Record<string, { status: AttendanceStatus; inTime?: string; outTime?:
         } 
       })
       .then((stream) => {
+        if (!active) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
         streamRef.current = stream;
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
-          // Ensure video plays
           videoRef.current.play().catch(() => {});
         }
         setCameraStatus("available");
         setNeedCameraPerm(false);
+        startLocationIfNeeded();
       })
       .catch((err) => {
+        if (!active) return;
         console.error("Camera error:", err);
         setCameraStatus("denied");
         if (err?.name === "NotAllowedError" || err?.name === "PermissionDeniedError") {
@@ -835,6 +843,7 @@ const map: Record<string, { status: AttendanceStatus; inTime?: string; outTime?:
     
     // Cleanup function
     return () => {
+      active = false;
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((t) => t.stop());
         streamRef.current = null;
@@ -1180,7 +1189,10 @@ const map: Record<string, { status: AttendanceStatus; inTime?: string; outTime?:
               />
               <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-black/20" />
               
-              <div className="absolute top-8 left-0 right-0 flex justify-between px-6 z-10">
+              <div
+                className="absolute left-0 right-0 flex justify-between px-6 z-10"
+                style={{ top: "calc(0.75rem + env(safe-area-inset-top, 0px))" }}
+              >
                 <div className="bg-black/40 backdrop-blur-md px-4 py-1.5 rounded-full text-white text-xs font-medium">
                   {isCheckedIn ? "Punch Out" : "Punch In"}
                 </div>
@@ -1189,7 +1201,10 @@ const map: Record<string, { status: AttendanceStatus; inTime?: string; outTime?:
                 </button>
               </div>
 
-              <div className="absolute bottom-12 left-0 right-0 flex flex-col items-center gap-4 z-10">
+              <div
+                className="absolute left-0 right-0 flex flex-col items-center gap-4 z-10"
+                style={{ bottom: "calc(2rem + env(safe-area-inset-bottom, 0px))" }}
+              >
                 {settings.enableGpsValidation && (
                   <div className={`flex items-center gap-2 px-4 py-1.5 rounded-full backdrop-blur-md text-xs font-semibold ${isLocating ? "bg-yellow-500/20 text-yellow-300" : coordsRef.current ? "bg-emerald-500/20 text-emerald-300" : "bg-red-500/20 text-red-300"}`}>
                     <span className={`w-2 h-2 rounded-full ${isLocating ? "bg-yellow-300 animate-pulse" : coordsRef.current ? "bg-emerald-300" : "bg-red-300"}`} />
@@ -1221,14 +1236,20 @@ const map: Record<string, { status: AttendanceStatus; inTime?: string; outTime?:
               <img src={capturedImage} alt="Captured" className="absolute inset-0 w-full h-full object-contain" />
               <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-black/20" />
 
-              <div className="absolute top-8 left-0 right-0 flex justify-between px-6 z-10">
+              <div
+                className="absolute left-0 right-0 flex justify-between px-6 z-10"
+                style={{ top: "calc(0.75rem + env(safe-area-inset-top, 0px))" }}
+              >
                 <div className="bg-black/40 backdrop-blur-md px-4 py-1.5 rounded-full text-white text-xs font-medium">Preview</div>
                 <button onClick={() => setCapturedImage(null)} className="bg-black/40 backdrop-blur-md p-2 rounded-full text-white hover:bg-black/60 transition">
                   <X className="w-5 h-5" />
                 </button>
               </div>
 
-              <div className="absolute bottom-8 left-0 right-0 px-6 grid grid-cols-2 gap-4 z-10">
+              <div
+                className="absolute left-0 right-0 px-6 grid grid-cols-2 gap-4 z-10"
+                style={{ bottom: "calc(1.5rem + env(safe-area-inset-bottom, 0px))" }}
+              >
                 <Button onClick={() => setCapturedImage(null)} disabled={isSubmitting} variant="outline" className="bg-black/40 border-white/20 text-white hover:bg-black/60 h-12 rounded-xl transition">
                   Retake
                 </Button>
